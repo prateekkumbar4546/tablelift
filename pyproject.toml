@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tablelift"
 version = "0.1.0"
-description = "Convert PDF tables to clean Excel, CSV, or JSON — CLI, FastAPI service, and MCP tool."
+description = "Convert PDF tables to clean Excel, CSV, or JSON, CLI, FastAPI service, and MCP tool."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"

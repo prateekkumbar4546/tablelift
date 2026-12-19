@@ -33,7 +33,7 @@ curl -F "file=@tests/fixtures/invoice.pdf" -F "email=you@example.com" \
 - **No behaviour change without a test and a README note** if the change
   affects users (new format, new limit, new endpoint).
 - **Keep the free tier honest.** The ChatGPT plugin must never show plans,
-  upsells, or checkout links — that rule is in `plugin/skills/tablelift/SKILL.md`
+  upsells, or checkout links, that rule is in `plugin/skills/tablelift/SKILL.md`
   and in the OpenAI plugin rules. Pricing and checkout live on the website only.
 
 ## Good first issues
@@ -51,7 +51,7 @@ Look for issues labelled `good first issue`. Good starters include:
 2. Make a focused change, run the tests, and update the README if needed.
 3. Open a PR describing what changed, why, and the test result
    (paste the `ALL 61 CHECKS PASSED` line, or the new count if you added tests).
-4. Be ready for review questions — the maintainer may ask for a smaller PR.
+4. Be ready for review questions, the maintainer may ask for a smaller PR.
 
 ## Questions
 

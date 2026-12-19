@@ -15,7 +15,7 @@ assignees: []
 ## How to reproduce
 
 <!-- Exact steps or command. If a PDF triggers it, describe it (pages,
-     text-based or scanned, ruled or borderless tables) — please do not
+     text-based or scanned, ruled or borderless tables), please do not
      attach documents containing private or financial data. A small
      synthetic PDF that reproduces it is ideal. -->
 

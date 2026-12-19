@@ -25,7 +25,7 @@ class InvalidPDFError(ValueError):
 
 
 class ScannedPDFError(ValueError):
-    """The PDF has no extractable text — almost certainly scanned images."""
+    """The PDF has no extractable text, almost certainly scanned images."""
 
 
 class PageLimitError(ValueError):
@@ -84,7 +84,7 @@ def extract_pages(pdf_bytes: bytes, max_pages: int) -> list[PageResult]:
         if total_text_chars == 0 and not has_any_table:
             raise ScannedPDFError(
                 "This looks like a scanned or image-only PDF (no extractable text). "
-                "OCR support is coming soon — please upload a text-based PDF for now."
+                "OCR support is coming soon, please upload a text-based PDF for now."
             )
         return results
 
@@ -102,7 +102,7 @@ def _autosize_columns(ws, max_width: int = 50) -> None:
 def to_xlsx(pages: list[PageResult]) -> bytes:
     """One sheet per page; tables on a page are stacked with a blank row between."""
     wb = Workbook()
-    # openpyxl starts with one default sheet — reuse it for page 1.
+    # openpyxl starts with one default sheet: reuse it for page 1.
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="2563EB", end_color="2563EB", fill_type="solid")
 
@@ -144,7 +144,7 @@ def to_csv(pages: list[PageResult]) -> bytes:
     for page in pages:
         if page.tables:
             for t_idx, table in enumerate(page.tables, start=1):
-                writer.writerow([f"# Page {page.page_number} — Table {t_idx}"])
+                writer.writerow([f"# Page {page.page_number}, Table {t_idx}"])
                 writer.writerows(table)
                 writer.writerow([])
         else:

@@ -72,7 +72,7 @@ def pdf_to_excel(pdf_base64: str, email: str, output_format: str = "xlsx") -> di
         file_bytes, ext, pages, tables = convert_pdf(pdf_bytes, max_pages=page_cap, output_format=output_format)
     except ScannedPDFError as exc:
         # Scanned / image-only PDF: AI fallback when configured and allowed.
-        # OPENAI RULE: never mention pricing/plans/upgrades here — stay neutral.
+        # OPENAI RULE: never mention pricing/plans/upgrades here: stay neutral.
         if not ai_extractor.ai_enabled():
             return {"error": str(exc)}
         try:
@@ -99,7 +99,7 @@ def pdf_to_excel(pdf_base64: str, email: str, output_format: str = "xlsx") -> di
         "content_base64": base64.b64encode(file_bytes).decode("ascii"),
         "pages": pages,
         "tables_extracted": tables,
-        "message": f"Done — extracted {tables} table(s) from {pages} page(s).",
+        "message": f"Done, extracted {tables} table(s) from {pages} page(s).",
     }
     if ai_used:
         result["ai_extracted"] = True

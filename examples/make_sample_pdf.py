@@ -1,4 +1,4 @@
-"""Generate examples/sample_invoice.pdf — a small 2-page text-based PDF.
+"""Generate examples/sample_invoice.pdf, a small 2-page text-based PDF.
 
 Needs reportlab (already in requirements.txt, or `pip install tablelift[examples]`
 once published). Run from the repo root:
@@ -37,7 +37,7 @@ expenses = [
 
 doc = SimpleDocTemplate(OUT, pagesize=LETTER)
 doc.build([
-    Paragraph("ACME Corp — Invoice #1042", styles["Heading1"]),
+    Paragraph("ACME Corp, Invoice #1042", styles["Heading1"]),
     Table(invoice, style=style),
     PageBreak(),
     Paragraph("September expenses", styles["Heading1"]),

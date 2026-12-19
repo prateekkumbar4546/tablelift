@@ -5,13 +5,13 @@ One instance, one persistent disk. Account/usage records live in
 with a persistent volume** until storage moves to Postgres. Do not scale
 to multiple instances on the JSON store.
 
-## Option A — Render (simplest)
+## Option A: Render (simplest)
 1. New → Blueprint → connect this repo (`render.yaml` is picked up).
 2. Starter instance + 1 GB disk are declared in the blueprint.
 3. Fill the `sync: false` env vars in the dashboard (see checklist below).
 4. Add the custom domain; Render provisions HTTPS. Set `BASE_URL` to it.
 
-## Option B — Fly.io (cheapest always-on)
+## Option B: Fly.io (cheapest always-on)
 ```bash
 fly launch --no-deploy   # uses fly.toml; pick a unique app name
 fly volumes create data --size 1 --region iad
@@ -22,7 +22,7 @@ fly certs add your-domain.example
 `auto_stop_machines = "off"` is deliberate: quota state and the MCP
 endpoint should never cold-start or split across machines.
 
-## Option C — any Docker host / VPS
+## Option C: any Docker host / VPS
 ```bash
 docker build -t tablelift .
 docker run -d -p 8000:8000 -v tablelift-data:/data --env-file .env tablelift

@@ -1,4 +1,4 @@
-"""Stripe billing wiring. ALL secrets come from environment variables — never
+"""Stripe billing wiring. ALL secrets come from environment variables, never
 hardcode keys here or anywhere else in this repo.
 
 Required env vars (see .env.example):

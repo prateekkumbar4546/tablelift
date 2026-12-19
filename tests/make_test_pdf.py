@@ -38,7 +38,7 @@ expenses = [
 
 doc = SimpleDocTemplate(os.path.join(OUT, "invoice.pdf"), pagesize=LETTER)
 doc.build([
-    Paragraph("ACME Corp — Invoice #1042", styles["Heading1"]),
+    Paragraph("ACME Corp, Invoice #1042", styles["Heading1"]),
     Table(invoice, style=tbl_style),
     PageBreak(),
     Paragraph("September expenses", styles["Heading1"]),
@@ -58,7 +58,7 @@ c.save()
 print("wrote tests/fixtures/blank.pdf (no text -> should trigger scanned-PDF message)")
 
 # Scanned-style PDF: a table rendered as a RASTER IMAGE embedded in the page,
-# so there is zero extractable text — like a real scanned document.
+# so there is zero extractable text: like a real scanned document.
 from io import BytesIO  # noqa: E402
 
 from PIL import Image, ImageDraw  # noqa: E402
@@ -86,6 +86,6 @@ img.save(buf, format="PNG")
 buf.seek(0)
 
 doc2 = SimpleDocTemplate(os.path.join(OUT, "scanned_table.pdf"), pagesize=LETTER)
-# NOTE: no text paragraph — a real scanned page has zero extractable text.
+# NOTE: no text paragraph: a real scanned page has zero extractable text.
 doc2.build([RLImage(buf, width=450, height=210)])
 print("wrote tests/fixtures/scanned_table.pdf (raster table, no text -> AI path fixture)")

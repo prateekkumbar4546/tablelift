@@ -4,7 +4,7 @@ When a PDF has no extractable text, its pages are rendered to images and sent
 to a vision-capable model through any OpenAI-compatible chat-completions
 endpoint (OpenRouter, Together, etc.). The model returns tables as strict
 JSON, which is converted into the same ``PageResult`` structures the text
-pipeline produces — so xlsx/csv/json output is identical downstream.
+pipeline produces, so xlsx/csv/json output is identical downstream.
 
 The feature is DISABLED unless both ``AI_API_KEY`` and ``AI_MODEL`` are set.
 No network call is ever made without a key. The HTTP layer is isolated in
@@ -135,7 +135,7 @@ def ai_max_pages_per_file() -> int:
 
 EXTRACTION_PROMPT = """\
 You are a table-extraction engine. Look at this scanned document page and
-extract its content. Return ONLY valid JSON — no markdown fences, no commentary:
+extract its content. Return ONLY valid JSON, no markdown fences, no commentary:
 
 {"tables": [...], "text_lines": [...]}
 

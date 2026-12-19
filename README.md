@@ -1,4 +1,4 @@
-# TableLift — PDF tables to clean Excel
+# TableLift: PDF tables to clean Excel
 
 Invoices, statements, and reports arrive as PDFs; the numbers you actually
 need are locked in tables you end up retyping or copy-pasting into a
@@ -8,10 +8,10 @@ highlighted, columns auto-sized), or CSV/JSON if you prefer.
 
 It runs three ways from the same conversion core:
 
-- **CLI** — convert a file locally, no server, no account.
-- **Web service** — FastAPI app with an upload form, per-account daily
+- **CLI**: convert a file locally, no server, no account.
+- **Web service**: FastAPI app with an upload form, per-account daily
   quotas, and Stripe billing for a Pro tier.
-- **ChatGPT plugin (MCP)** — the same conversion exposed as a
+- **ChatGPT plugin (MCP)**: the same conversion exposed as a
   `pdf_to_excel` tool.
 
 Text-based PDFs take a free, deterministic extraction path. Scanned /
@@ -20,7 +20,7 @@ configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
 **Status:** v0.1.0, working locally, 61/61 end-to-end checks passing.
-Not yet deployed — there is no hosted demo yet, it is not on PyPI yet
+Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
 
@@ -55,13 +55,13 @@ Real output from `examples/convert_example.py` on the bundled
 `examples/make_sample_pdf.py`):
 
 ```csv
-# Page 1 — Table 1
+# Page 1: Table 1
 Item,Qty,Unit Price,Total
 Widget A,10,$4.50,$45.00
 Widget B,3,$12.99,$38.97
 Service fee,1,$25.00,$25.00
 
-# Page 2 — Table 1
+# Page 2: Table 1
 Date,Category,Amount
 2026-09-01,Travel,$210.40
 2026-09-15,Software,$49.00
@@ -78,7 +78,7 @@ is silently dropped.
 - **Formats:** XLSX (sheet per page), CSV (all tables, with page/table
   markers), JSON (pages → tables + text lines).
 - **Honest failure:** scanned, corrupt, oversized, and over-page-limit
-  PDFs get specific errors — never a silently empty workbook.
+  PDFs get specific errors, never a silently empty workbook.
 - **Optional AI extraction** for scanned PDFs via any OpenAI-compatible
   vision endpoint, with per-account monthly page allowances and optional
   metered overage (details below).
@@ -115,25 +115,25 @@ header) and `?output_format=xlsx|csv|json`.
 | Conversions/day | 5 | 500 |
 | Max pages/file  | 10 | 200 |
 | Formats | xlsx, csv, json | xlsx, csv, json |
-| AI extraction (scanned PDFs) | — | 200 pages/month included |
+| AI extraction (scanned PDFs) |, | 200 pages/month included |
 
 The ChatGPT plugin is free to use within the free tier; recurring revenue
 comes from the **Pro subscription ($9/mo)** billed on the website via
 Stripe. OpenAI's rules prohibit showing plans, upsells, or checkout links
-*inside* ChatGPT — the plugin only ever delivers the free conversion.
+*inside* ChatGPT, the plugin only ever delivers the free conversion.
 Users subscribe on the website, then sign in inside ChatGPT.
 
 ## AI extraction for scanned PDFs
 
 When a PDF has no extractable text, the backend falls back to AI
-extraction **iff** `AI_API_KEY` and `AI_MODEL` are set — otherwise the
+extraction **iff** `AI_API_KEY` and `AI_MODEL` are set, otherwise the
 scanned-PDF rejection stands. Each page is rendered to PNG (PyMuPDF) and
 sent to a vision-capable model through any OpenAI-compatible
 chat-completions endpoint (OpenRouter, Together, …). The model returns
 strict JSON tables, which flow through the same XLSX/CSV/JSON writers as
 the text path. Responses carry `X-AI-Extracted: true`; the MCP tool
 returns `ai_extracted: true`. Verify extracted cells before trusting
-them — vision models can misread digits.
+them, vision models can misread digits.
 
 Metering (all env-configurable, no code changes to reprice):
 
@@ -155,7 +155,7 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 - **Auth is operator-issued, not self-serve.** `AUTH_MODE=token` requires
   an HMAC-signed, email-bound account token (`src/auth.py`) for `/convert`
   and `/billing/status`; the default `off` mode is email-claim and for
-  local development only. Magic-link email delivery is not wired up yet —
+  local development only. Magic-link email delivery is not wired up yet,
   see [DEPLOYMENT.md](DEPLOYMENT.md).
 - **Scanned PDFs need a vision endpoint.** Without `AI_API_KEY` +
   `AI_MODEL` they are rejected. There is no bundled OCR.
@@ -200,7 +200,7 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 1. `src/pdf_tool.py` defines the `pdf_to_excel` MCP tool (base64 PDF in,
    file out, quota enforced per email).
-2. `src/main.py` mounts it at `/mcp` over streamable HTTP — that's the URL
+2. `src/main.py` mounts it at `/mcp` over streamable HTTP, that's the URL
    the plugin calls in production: `https://YOUR-DOMAIN.example/mcp`.
 3. `plugin/` is the Agent Plugins package: `plugin.json` (kebab-case name,
    problem-first description), `skills/tablelift/SKILL.md` (the agent
@@ -212,7 +212,7 @@ register your MCP server URL (`https://your-domain/mcp`) on the Plugins
 page, then upload a PDF in chat and ask "convert this PDF to Excel".
 
 When you register the production MCP URL, the OpenAI portal issues a
-challenge token. Paste it into `.env` as `OPENAI_APPS_CHALLENGE_TOKEN` —
+challenge token. Paste it into `.env` as `OPENAI_APPS_CHALLENGE_TOKEN`,
 the backend serves it at `/.well-known/openai-apps-challenge`.
 
 Submission checklist (platform.openai.com/apps-manage):
@@ -240,15 +240,15 @@ single-instance/persistent-disk constraint. You will need:
    and `plugin/mcp.json` to it.
 3. **Stripe account keys**: `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`,
    `STRIPE_PRICE_ID` (a $9/mo recurring price), `STRIPE_WEBHOOK_SECRET`.
-   Paste into `.env` on the server — never into code.
+   Paste into `.env` on the server, never into code.
 
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and the
 [Code of Conduct](CODE_OF_CONDUCT.md). Issues labelled `good first issue`
-are scoped for newcomers. License: MIT — see [LICENSE](LICENSE). Please
+are scoped for newcomers. License: MIT, see [LICENSE](LICENSE). Please
 never commit secrets; keys live in `.env` only.
 
-**Working product name:** `tablelift` (kebab-case). Changeable — rename
+**Working product name:** `tablelift` (kebab-case). Changeable, rename
 the `name` in `plugin/plugin.json`, the FastMCP name in `src/pdf_tool.py`,
 and the `title` in `src/main.py`.

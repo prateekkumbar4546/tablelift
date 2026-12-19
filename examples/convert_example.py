@@ -21,7 +21,7 @@ except ImportError:  # installed as a package instead of cloned
 
 sample = os.path.join(HERE, "sample_invoice.pdf")
 if not os.path.exists(sample):
-    sys.exit("sample_invoice.pdf missing — run examples/make_sample_pdf.py first")
+    sys.exit("sample_invoice.pdf missing, run examples/make_sample_pdf.py first")
 
 pdf_bytes = open(sample, "rb").read()
 out_dir = os.path.join(HERE, "output")

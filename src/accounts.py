@@ -3,7 +3,7 @@
 STUB AUTH WARNING: identity here is just the email the caller claims
 (header ``X-Account-Email`` or the ``email`` field). That is fine for v1
 local testing, but before real launch replace it with real auth
-(e.g. Clerk, Auth0, or signed session cookies) — otherwise anyone can
+(e.g. Clerk, Auth0, or signed session cookies), otherwise anyone can
 claim to be a paying user by typing their email.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ import os
 from dataclasses import asdict, dataclass, field
 from datetime import date
 
-# Free tier limits — enforced uniformly by the API and the MCP tool.
+# Free tier limits: enforced uniformly by the API and the MCP tool.
 FREE_CONVERSIONS_PER_DAY = 5
 FREE_MAX_PAGES_PER_FILE = 10
 
@@ -21,7 +21,7 @@ FREE_MAX_PAGES_PER_FILE = 10
 PRO_CONVERSIONS_PER_DAY = 500
 PRO_MAX_PAGES_PER_FILE = 200
 
-# AI extraction (scanned PDFs) — metered per calendar month, Pro-only by default.
+# AI extraction (scanned PDFs): metered per calendar month, Pro-only by default.
 # Defaults implement the proposed "Pro stays $9, 200 AI pages/mo included" option;
 # all values are env-overridable so a different pricing choice is a config change.
 AI_FREE_MONTHLY_PAGES = int(os.environ.get("AI_FREE_MONTHLY_PAGES", "0"))
@@ -29,7 +29,7 @@ AI_PRO_MONTHLY_PAGES = int(os.environ.get("AI_PRO_MONTHLY_PAGES", "200"))
 AI_OVERAGE_USD_PER_PAGE = float(os.environ.get("AI_OVERAGE_USD_PER_PAGE", "0.02"))
 # "block" (default): pages beyond the included allowance are refused.
 # "meter":  overages are allowed and counted for later billing (Stripe
-#           usage-based billing is still TODO — see README).
+#           usage-based billing is still TODO: see README).
 AI_OVERAGE_MODE = os.environ.get("AI_OVERAGE_MODE", "block").strip().lower()
 
 DATA_DIR = os.environ.get("DATA_DIR", os.path.join(os.path.dirname(__file__), "..", "data"))

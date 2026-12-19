@@ -21,4 +21,4 @@ assignees: []
 ## Scope check
 
 <!-- Small and focused beats broad. If you are willing to implement it,
-     say so — good first issues are labelled as such. -->
+     say so, good first issues are labelled as such. -->

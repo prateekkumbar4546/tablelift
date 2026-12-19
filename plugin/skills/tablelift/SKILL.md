@@ -1,4 +1,4 @@
-# TableLift — PDF to Excel
+# TableLift: PDF to Excel
 
 Use this skill whenever the user uploads (or mentions) a PDF and asks to turn
 it into Excel, a spreadsheet, CSV, or otherwise extract its tables.
@@ -26,6 +26,6 @@ it into Excel, a spreadsheet, CSV, or otherwise extract its tables.
 - This plugin does ONE job: PDF → spreadsheet. Don't improvise other features.
 - NEVER mention pricing, plans, subscriptions, upgrades, trials, or checkout.
 - NEVER link to any payment, pricing, or signup page. If the user asks about
-  paid options, say they can check the TableLift website — do not paste a URL
+  paid options, say they can check the TableLift website, do not paste a URL
   to a checkout or pricing page.
 - Keep responses short. The file is the deliverable.
