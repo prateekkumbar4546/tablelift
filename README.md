@@ -3,7 +3,7 @@
 Turn PDF tables into clean Excel workbooks. Upload a text-based PDF — an
 invoice, a report, a bank statement — and get back a `.xlsx` with one sheet
 per page, tables extracted automatically, headers highlighted, columns
-auto-sized. CSV and JSON output are also available.
+auto-sized. CSV, TSV, and JSON output are also available.
 
 TableLift is a small FastAPI service with a web upload form, plus a ChatGPT
 plugin (MCP) that exposes the same conversion as a `pdf_to_excel` tool.
@@ -11,7 +11,7 @@ Scanned / image-only PDFs can be handled by an optional AI extraction path
 when a vision model is configured; otherwise they are rejected with a clear
 message instead of a silent bad result.
 
-**Status:** v0.2.0, working locally, 61/61 end-to-end checks passing
+**Status:** v0.2.0, working locally, 70/70 end-to-end checks passing
 (see [Test](#test) below). Not yet deployed — there is no hosted demo yet,
 and `plugin/mcp.json` still points at a placeholder domain until the backend
 has a public HTTPS URL.
@@ -64,7 +64,7 @@ pdf-to-excel/
 ├── data/                     # runtime: accounts.json (usage/quota records)
 ├── src/
 │   ├── main.py               # FastAPI: /health, /convert, landing page, /billing/*, mounts /mcp
-│   ├── converter.py          # PDF -> tables -> xlsx/csv/json; scanned-PDF detection
+│   ├── converter.py          # PDF -> tables -> xlsx/csv/tsv/json; scanned-PDF detection
 │   ├── ai_extractor.py       # NEW: scanned-PDF pages -> vision model -> PageResults
 │   ├── accounts.py           # email-based accounts; free/pro tiers + quota enforcement
 │   ├── stripe_billing.py     # Stripe wiring (keys from env only)
@@ -78,7 +78,7 @@ pdf-to-excel/
 └── tests/
     ├── make_test_pdf.py      # generates tests/fixtures/*.pdf
     ├── fixtures/             # invoice.pdf (2pp, 2 tables), blank.pdf (no text)
-    └── test_e2e.py           # 49 end-to-end checks
+    └── test_e2e.py           # 70 end-to-end checks
 ```
 
 ## Run locally
@@ -92,13 +92,17 @@ cp .env.example .env   # optional for local dev; billing stays disabled until ke
 
 Open http://localhost:8000 — landing page with an upload form.
 `POST /convert` with multipart `file` + `email` field (or `X-Account-Email`
-header), `?output_format=xlsx|csv|json`.
+header), `?output_format=xlsx|csv|tsv|json`.
+
+Use `output_format=tsv` for a UTF-8, tab-separated download. It keeps the
+same rows and page/table markers as CSV. Fields containing tabs, quotes,
+or line breaks are quoted. The MCP tool accepts `output_format="tsv"` too.
 
 ## Test
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 61 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 70 checks: health, convert xlsx/csv/tsv/json,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
                                           # landing page, billing 503 without keys, MCP tool,
                                           # AI extraction path (mocked vision model)
@@ -110,7 +114,7 @@ header), `?output_format=xlsx|csv|json`.
 |---|---|---|
 | Conversions/day | 5 | 500 |
 | Max pages/file  | 10 | 200 |
-| Formats | xlsx, csv, json | xlsx, csv, json |
+| Formats | xlsx, csv, tsv, json | xlsx, csv, tsv, json |
 | AI extraction (scanned PDFs) | — | 200 pages/month included |
 
 ## AI extraction for scanned PDFs (v0.2.0)
@@ -122,7 +126,7 @@ extractable text, the backend falls back to AI extraction **iff**
 How it works: each page is rendered to PNG (PyMuPDF) and sent to a
 vision-capable model through any OpenAI-compatible chat-completions endpoint
 (OpenRouter, Together, …). The model returns strict JSON tables, which flow
-through the same xlsx/csv/json writers as the text path. Responses carry
+through the same xlsx/csv/tsv/json writers as the text path. Responses carry
 `X-AI-Extracted: true`; the MCP tool returns `ai_extracted: true`.
 
 Metering (all env-configurable, no code changes to reprice):

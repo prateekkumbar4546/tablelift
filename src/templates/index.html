@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TableLift — Convert PDF tables to Excel in seconds</title>
-<meta name="description" content="Convert PDF tables to Excel, CSV, or JSON. One sheet per page, tables extracted automatically, scanned PDFs supported on Pro. Free tier: 5 conversions a day.">
+<meta name="description" content="Convert PDF tables to Excel, CSV, TSV, or JSON. One sheet per page, tables extracted automatically, scanned PDFs supported on Pro. Free tier: 5 conversions a day.">
 <meta property="og:title" content="TableLift — Convert PDF tables to Excel in seconds">
 <meta property="og:description" content="Upload a PDF, get back a clean Excel workbook. Free to try, Pro $9/month.">
 <meta property="og:type" content="website">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
-{"@type":"Question","name":"How do I convert a PDF table to Excel?","acceptedAnswer":{"@type":"Answer","text":"Upload the PDF to TableLift and download the .xlsx workbook: one sheet per page, every table extracted automatically, headers highlighted and columns auto-sized. CSV and JSON output are also available."}},
+{"@type":"Question","name":"How do I convert a PDF table to Excel?","acceptedAnswer":{"@type":"Answer","text":"Upload the PDF to TableLift and download the .xlsx workbook: one sheet per page, every table extracted automatically, headers highlighted and columns auto-sized. CSV, TSV, and JSON output are also available."}},
 {"@type":"Question","name":"Does TableLift support scanned PDFs?","acceptedAnswer":{"@type":"Answer","text":"Yes, on the Pro plan: scanned or image-only PDFs are extracted with AI vision, 200 pages per month included. The free tier covers text-based PDFs."}},
 {"@type":"Question","name":"How much does TableLift cost?","acceptedAnswer":{"@type":"Answer","text":"Free: 5 conversions per day, up to 10 pages per file. Pro: $9 per month for 500 conversions per day, up to 200 pages per file, and 200 AI-extracted scanned pages per month."}},
 {"@type":"Question","name":"Is my data stored?","acceptedAnswer":{"@type":"Answer","text":"Files are processed in memory and not kept after your download. Only your email and usage counts are stored for quota enforcement."}}]}
@@ -93,6 +93,7 @@
       <select id="fmt" name="fmt">
         <option value="xlsx">Excel (.xlsx)</option>
         <option value="csv">CSV</option>
+        <option value="tsv">TSV (tab-separated)</option>
         <option value="json">JSON</option>
       </select>
       <p><button class="btn" type="submit">Convert to Excel</button></p>
@@ -110,7 +111,7 @@
         <ul>
           <li>5 conversions per day</li>
           <li>Up to 10 pages per file</li>
-          <li>XLSX, CSV &amp; JSON output</li>
+          <li>XLSX, CSV, TSV &amp; JSON output</li>
           <li>ChatGPT plugin access</li>
         </ul>
         <a class="btn ghost" href="#try">Start free</a>
@@ -123,7 +124,7 @@
           <li>500 conversions per day</li>
           <li>Up to 200 pages per file</li>
           <li>200 AI-extracted scanned pages/month</li>
-          <li>XLSX, CSV &amp; JSON output</li>
+          <li>XLSX, CSV, TSV &amp; JSON output</li>
         </ul>
         <button class="btn" id="upgradeBtn">Upgrade to Pro</button>
         <p class="note">Secure checkout via Stripe. Cancel anytime.</p>
@@ -134,7 +135,7 @@
   <section id="compare" class="card">
     <h2>TableLift vs. the alternatives</h2>
     <p><strong>Copy-pasting by hand</strong> breaks columns, merges cells unpredictably, and takes minutes per page. TableLift extracts every table on every page in one upload and keeps one sheet per page, so the workbook mirrors the document.</p>
-    <p><strong>Generic online converters</strong> usually flatten a whole PDF into one sheet, cap you at a few pages, or watermark the output. TableLift gives you XLSX, CSV, or JSON with headers highlighted and columns auto-sized — and a free tier that resets daily, no card required.</p>
+    <p><strong>Generic online converters</strong> usually flatten a whole PDF into one sheet, cap you at a few pages, or watermark the output. TableLift gives you XLSX, CSV, TSV, or JSON with headers highlighted and columns auto-sized — and a free tier that resets daily, no card required.</p>
     <p><strong>Desktop OCR suites</strong> are powerful but priced and licensed for teams. TableLift is a focused tool: $9/month, cancel anytime, plus a ChatGPT plugin for converting inside a chat.</p>
   </section>
 

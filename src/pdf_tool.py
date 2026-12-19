@@ -29,16 +29,15 @@ mcp = FastMCP("tablelift")
 
 @mcp.tool()
 def pdf_to_excel(pdf_base64: str, email: str, output_format: str = "xlsx") -> dict:
-    """Convert a text-based PDF into an Excel workbook.
+    """Extract PDF tables as Excel, CSV, TSV or JSON.
 
-    Extracts every table from the PDF and returns a .xlsx file with one
-    sheet per page. Use when the user uploads a PDF and asks to turn it
-    into Excel / a spreadsheet.
+    The default Excel workbook has one sheet per page. CSV and TSV combine
+    the tables into one file with page and table markers.
 
     Args:
         pdf_base64: The PDF file content, base64-encoded.
         email: The user's email address (used for the free-tier quota).
-        output_format: "xlsx" (default), "csv", or "json".
+        output_format: "xlsx" (default), "csv", "tsv" (tab-separated), or "json".
 
     Returns a dict with filename, base64 file content, page/table counts,
     or an "error" key with a human-readable message.

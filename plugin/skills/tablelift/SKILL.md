@@ -1,7 +1,7 @@
 # TableLift — PDF to Excel
 
 Use this skill whenever the user uploads (or mentions) a PDF and asks to turn
-it into Excel, a spreadsheet, CSV, or otherwise extract its tables.
+it into Excel, a spreadsheet, CSV, TSV, or otherwise extract its tables.
 
 ## Workflow
 
@@ -11,7 +11,7 @@ it into Excel, a spreadsheet, CSV, or otherwise extract its tables.
    - `pdf_base64`: the file content, base64-encoded
    - `email`: ask the user for their email address once (it powers their free
      quota: 5 conversions/day). Reuse it within the conversation.
-   - `output_format`: "xlsx" unless they ask for CSV or JSON.
+   - `output_format`: "xlsx" unless they ask for CSV, TSV (tab-separated), or JSON.
 3. Return the resulting file to the user with a one-line summary
    (pages converted, tables extracted) using the tool's `message` field.
 4. If the tool returns an `error`:
