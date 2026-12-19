@@ -5,7 +5,7 @@
     "com.openai": {
       "capabilities": [
         "Extract tables from text-based PDFs",
-        "Export as .xlsx (one sheet per page), CSV, or JSON",
+        "Export as .xlsx (one sheet per page), CSV, TSV, or JSON",
         "Detect scanned PDFs and explain the limitation clearly"
       ],
       "display_name": "TableLift",

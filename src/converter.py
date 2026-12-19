@@ -1,4 +1,4 @@
-"""TableLift conversion core: PDF -> extracted tables -> XLSX / CSV / JSON.
+"""TableLift conversion core: PDF -> extracted tables -> XLSX / CSV / TSV / JSON.
 
 v1 covers TEXT-BASED PDFs only. Scanned / image-only PDFs are detected and
 rejected with a clear message instead of producing garbage output.
@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import pdfplumber
@@ -137,10 +138,10 @@ def to_xlsx(pages: list[PageResult]) -> bytes:
     return buf.getvalue()
 
 
-def to_csv(pages: list[PageResult]) -> bytes:
-    """All tables flattened into one CSV, with page/table marker rows."""
+def to_csv(pages: list[PageResult], *, delimiter: str = ",") -> bytes:
+    """Flatten tables into a delimited file with page/table marker rows."""
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = csv.writer(buf, delimiter=delimiter)
     for page in pages:
         if page.tables:
             for t_idx, table in enumerate(page.tables, start=1):
@@ -155,6 +156,10 @@ def to_csv(pages: list[PageResult]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def to_tsv(pages: list[PageResult]) -> bytes:
+    return to_csv(pages, delimiter="\t")
+
+
 def to_json(pages: list[PageResult]) -> bytes:
     payload = {
         "pages": [
@@ -165,17 +170,18 @@ def to_json(pages: list[PageResult]) -> bytes:
     return json.dumps(payload, indent=2).encode("utf-8")
 
 
+def output_writer(output_format: str) -> tuple[str, Callable[[list[PageResult]], bytes]]:
+    """Select the writer before starting either extraction path."""
+    fmt = (output_format or "xlsx").lower()
+    writers = {"xlsx": to_xlsx, "csv": to_csv, "tsv": to_tsv, "json": to_json}
+    if fmt not in writers:
+        raise ValueError(f"format must be one of: {', '.join(writers)}")
+    return fmt, writers[fmt]
+
+
 def convert_pdf(pdf_bytes: bytes, max_pages: int, output_format: str = "xlsx") -> tuple[bytes, str, int, int]:
     """Full pipeline. Returns (file_bytes, extension, n_pages, n_tables)."""
-    fmt = (output_format or "xlsx").lower()
-    if fmt not in ("xlsx", "csv", "json"):
-        raise ValueError("format must be one of: xlsx, csv, json")
-
+    fmt, writer = output_writer(output_format)
     pages = extract_pages(pdf_bytes, max_pages=max_pages)
     n_tables = sum(len(p.tables) for p in pages)
-
-    if fmt == "xlsx":
-        return to_xlsx(pages), "xlsx", len(pages), n_tables
-    if fmt == "csv":
-        return to_csv(pages), "csv", len(pages), n_tables
-    return to_json(pages), "json", len(pages), n_tables
+    return writer(pages), fmt, len(pages), n_tables

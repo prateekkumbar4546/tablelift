@@ -6,7 +6,7 @@ Run locally from the project root:
 Endpoints:
     GET  /health                          liveness check
     GET  /                                landing page (informational pricing; Stripe buttons live HERE, never in ChatGPT)
-    POST /convert                         multipart PDF upload -> xlsx/csv/json download
+    POST /convert                         multipart PDF upload -> xlsx/csv/tsv/json download
     POST /billing/checkout                create a Stripe Checkout Session for Pro
     POST /billing/webhook                 Stripe webhook (provisions / revokes Pro)
     GET  /billing/status?email=           account tier + quota (for the site)
@@ -194,7 +194,7 @@ async def convert(
     file: UploadFile = File(...),
     email: str | None = Form(None),
     x_account_email: str | None = Header(None, alias="X-Account-Email"),
-    output_format: str = Query("xlsx", pattern="^(xlsx|csv|json)$"),
+    output_format: str = Query("xlsx", pattern="^(xlsx|csv|tsv|json)$"),
 ):
     """Upload a PDF, get back a spreadsheet. Free tier: 5/day, 10 pages/file."""
     user_email = _resolve_email(x_account_email, email)
@@ -264,6 +264,7 @@ async def convert(
     media = {
         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "csv": "text/csv",
+        "tsv": "text/tab-separated-values",
         "json": "application/json",
     }[ext]
 

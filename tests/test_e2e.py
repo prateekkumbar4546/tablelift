@@ -3,13 +3,15 @@
 Run from the project root:
     .venv/bin/python tests/test_e2e.py
 
-Covers: /health, /convert (xlsx/csv/json), scanned-PDF rejection,
+Covers: /health, /convert (xlsx/csv/tsv/json), scanned-PDF rejection,
 free-tier quota (5/day), page-limit enforcement, landing page, MCP tool,
 and the AI extraction path (mocked vision model): enable/disable, Pro vs
 free, monthly metering, quota exhaustion, fenced/garbage model JSON, and
 no-quota-burn on model failure.
 """
+import csv
 import io
+import json
 import os
 import sys
 
@@ -74,6 +76,15 @@ r = post_convert(f"{FIX}/invoice.pdf", fmt="csv", email="csv@example.com")
 check("csv 200", r.status_code == 200)
 check("csv content", b"Widget A" in r.content and b"# Page 2" in r.content)
 
+csv_rows = list(csv.reader(io.StringIO(r.text)))
+
+print("== /convert tsv ==")
+tsv = post_convert(f"{FIX}/invoice.pdf", fmt="tsv", email="tsv@example.com")
+check("tsv 200", tsv.status_code == 200)
+check("tsv media type", tsv.headers["content-type"].split(";")[0] == "text/tab-separated-values")
+check("tsv disposition", tsv.headers["content-disposition"].endswith('.tsv"'))
+check("tsv rows match csv", list(csv.reader(io.StringIO(tsv.text), delimiter="\t")) == csv_rows)
+
 print("== /convert json ==")
 r = post_convert(f"{FIX}/invoice.pdf", fmt="json", email="json@example.com")
 check("json 200", r.status_code == 200)
@@ -96,6 +107,7 @@ check("6th conversion rejected", r.status_code == 429, f"status={r.status_code}"
 print("== landing page ==")
 r = client.get("/")
 check("landing 200", r.status_code == 200)
+check("landing offers tsv", 'value="tsv"' in r.text)
 check("landing has pricing", "Pro" in r.text and "$9" in r.text)
 check("landing has checkout button", "upgradeBtn" in r.text)
 
@@ -110,6 +122,9 @@ with open(f"{FIX}/invoice.pdf", "rb") as fh:
 res = mcp_pdf_to_excel(b64, "mcp@example.com", "xlsx")
 check("mcp ok", "content_base64" in res, str(res.get("error", "")))
 check("mcp counts", res.get("tables_extracted") == 2 and res.get("pages") == 2)
+mcp_tsv = mcp_pdf_to_excel(b64, "mcp@example.com", "tsv")
+check("mcp tsv filename", mcp_tsv.get("filename") == "tablelift.tsv")
+check("mcp tsv matches download", base64.b64decode(mcp_tsv["content_base64"]) == tsv.content)
 res2 = mcp_pdf_to_excel("not-base64!!!", "mcp@example.com", "xlsx")
 check("mcp bad input handled", "error" in res2)
 
@@ -160,6 +175,16 @@ try:
     wb2 = load_workbook(io.BytesIO(r.content))
     check("ai xlsx content", wb2["Page 1"]["A2"].value == "Gadget X"
           and wb2["Page 1"]["D3"].value == "$49.00")
+
+    # Keep embedded tabs, quotes, commas and line breaks in a single cell.
+    cell = 'Widget, "XL"\tblue\n€42'
+    accounts_mod.set_pro("scan-tsv@example.com")
+    ai_mod._chat_complete = lambda _: json.dumps({"tables": [[[cell, "2"]]], "text_lines": []})
+    scan = post_convert(f"{FIX}/scanned_table.pdf", fmt="tsv", email="scan-tsv@example.com")
+    check("scanned tsv", scan.status_code == 200 and scan.headers.get("X-AI-Extracted") == "true")
+    scan_rows = list(csv.reader(io.StringIO(scan.text), delimiter="\t"))
+    check("tsv preserves special characters", [cell, "2"] in scan_rows)
+    ai_mod._chat_complete = fake_chat
 
     # 3. Monthly AI quota is metered.
     st = client.get("/billing/status", params={"email": "aipro@example.com"}).json()
