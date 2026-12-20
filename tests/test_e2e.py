@@ -10,8 +10,12 @@ free, monthly metering, quota exhaustion, fenced/garbage model JSON, and
 no-quota-burn on model failure.
 """
 import io
+import json
 import os
 import sys
+from contextlib import redirect_stderr
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -23,6 +27,7 @@ _test_accounts = os.path.join(os.path.dirname(__file__), "test_data", "accounts.
 if os.path.exists(_test_accounts):
     os.remove(_test_accounts)
 
+from src.cli import main as cli  # noqa: E402
 from src.main import app  # noqa: E402
 from src.pdf_tool import pdf_to_excel as mcp_pdf_to_excel  # noqa: E402
 
@@ -248,5 +253,31 @@ try:
 finally:
     os.environ.pop("AUTH_MODE", None)
     os.environ.pop("AUTH_SECRET", None)
+
+print("== CLI output formats ==")
+with TemporaryDirectory() as tmp:
+    source = Path(tmp) / "invoice.pdf"
+    source.write_bytes((Path(FIX) / "invoice.pdf").read_bytes())
+    args = ["convert", str(source)]
+    csv_path = source.with_suffix(".csv")
+    json_path = source.with_suffix(".JSON")
+    check("CLI infers CSV", cli([*args, "-o", str(csv_path)]) == 0
+          and b"Widget A," in csv_path.read_bytes())
+    check("CLI infers uppercase JSON", cli([*args, "-o", str(json_path)]) == 0
+          and len(json.loads(json_path.read_bytes())["pages"]) == 2)
+    check("CLI defaults to XLSX", cli(args) == 0
+          and source.with_suffix(".xlsx").read_bytes().startswith(b"PK"))
+
+    original = csv_path.read_bytes()
+    errors = io.StringIO()
+    with redirect_stderr(errors):
+        status = cli([*args, "-f", "xlsx", "-o", str(csv_path)])
+    check("CLI explains conflicting formats", status != 0
+          and "xlsx" in errors.getvalue() and ".csv" in errors.getvalue())
+    check("CLI preserves existing output on conflict", csv_path.read_bytes() == original)
+    unknown = source.with_suffix(".txt")
+    with redirect_stderr(errors):
+        status = cli([*args, "-o", str(unknown)])
+    check("CLI rejects unsupported extensions before writing", status != 0 and not unknown.exists())
 
 print(f"\nALL {len(passed)} CHECKS PASSED")

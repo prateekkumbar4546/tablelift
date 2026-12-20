@@ -1,7 +1,7 @@
 """Command-line interface: convert a PDF locally, or serve the web app.
 
     tablelift convert invoice.pdf                 # -> invoice.xlsx
-    tablelift convert invoice.pdf -f csv -o out.csv
+    tablelift convert invoice.pdf -o out.csv
     tablelift serve --port 8000
 
 Local conversion uses the deterministic text path only; scanned PDFs need
@@ -22,6 +22,7 @@ from .converter import (
 )
 
 __version__ = "0.1.0"
+OUTPUT_FORMATS = ("xlsx", "csv", "json")
 
 
 def _convert(args: argparse.Namespace) -> int:
@@ -29,7 +30,16 @@ def _convert(args: argparse.Namespace) -> int:
     if not src.is_file():
         print(f"error: no such file: {src}", file=sys.stderr)
         return 2
-    fmt = args.format or "xlsx"
+    suffix = Path(args.output).suffix if args.output else ""
+    inferred = suffix[1:].lower()
+    if inferred and inferred not in OUTPUT_FORMATS:
+        print(f"error: unsupported output extension {suffix} (choose from {', '.join(OUTPUT_FORMATS)})",
+              file=sys.stderr)
+        return 2
+    if args.format and inferred and args.format != inferred:
+        print(f"error: --format {args.format} conflicts with output extension {suffix}", file=sys.stderr)
+        return 2
+    fmt = args.format or inferred or "xlsx"
     out = Path(args.output) if args.output else src.with_suffix(f".{fmt}")
     try:
         data, ext, n_pages, n_tables = convert_pdf(
@@ -63,8 +73,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_convert = sub.add_parser("convert", help="convert one PDF file")
     p_convert.add_argument("input", help="path to a text-based PDF")
-    p_convert.add_argument("-f", "--format", choices=("xlsx", "csv", "json"),
-                           default="xlsx", help="output format (default: xlsx)")
+    p_convert.add_argument("-f", "--format", choices=OUTPUT_FORMATS,
+                           help="output format (inferred from -o if present, otherwise xlsx)")
     p_convert.add_argument("-o", "--output", help="output path (default: input name with new extension)")
     p_convert.add_argument("--max-pages", type=int, default=ABSOLUTE_MAX_PAGES,
                            help=f"reject PDFs over this many pages (default: {ABSOLUTE_MAX_PAGES})")

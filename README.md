@@ -45,8 +45,14 @@ command on your PATH:
 ```bash
 .venv/bin/pip install .
 .venv/bin/tablelift convert examples/sample_invoice.pdf -f csv
+.venv/bin/tablelift convert examples/sample_invoice.pdf -o invoice.csv
 .venv/bin/tablelift serve --port 8000   # web UI at http://localhost:8000
 ```
+
+The CLI infers the format from the output extension (`.xlsx`, `.csv` or
+`.json`, case-insensitive). Without an extension it uses `-f` or defaults
+to XLSX. An unsupported extension or a mismatch such as `-f json -o invoice.csv`
+stops the command before it writes the file.
 
 ## Example output
 
