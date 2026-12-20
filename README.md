@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 84/84 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 86/86 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -32,7 +32,11 @@ cd tablelift
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 
-# Convert the bundled sample (2 pages, 2 tables) to CSV and XLSX:
+# One-command demo: generates a sample invoice PDF, converts it to
+# CSV and XLSX in tablelift-demo/, and prints the extracted CSV:
+.venv/bin/python -m src.cli demo
+
+# Or convert the bundled sample (2 pages, 2 tables) to CSV and XLSX:
 .venv/bin/python examples/convert_example.py
 
 # Or convert any text-based PDF with the CLI:

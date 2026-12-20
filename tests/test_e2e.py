@@ -14,7 +14,7 @@ import io
 import json
 import os
 import sys
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -280,6 +280,19 @@ with TemporaryDirectory() as tmp:
     with redirect_stderr(errors):
         status = cli([*args, "-o", str(unknown)])
     check("CLI rejects unsupported extensions before writing", status != 0 and not unknown.exists())
+
+print("== CLI demo ==")
+with TemporaryDirectory() as tmp:
+    demo_dir = Path(tmp) / "demo"
+    out = io.StringIO()
+    with redirect_stdout(out):
+        status = cli(["demo", "--out-dir", str(demo_dir)])
+    check("CLI demo succeeds and prints extracted CSV",
+          status == 0 and "Widget A,10,$4.50,$45.00" in out.getvalue())
+    check("CLI demo writes sample, CSV, and XLSX",
+          (demo_dir / "sample_invoice.pdf").read_bytes().startswith(b"%PDF")
+          and b"Widget B," in (demo_dir / "sample_invoice.csv").read_bytes()
+          and (demo_dir / "sample_invoice.xlsx").read_bytes().startswith(b"PK"))
 
 print("== CLI batch conversion ==")
 with TemporaryDirectory() as tmp:

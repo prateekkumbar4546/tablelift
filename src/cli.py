@@ -124,6 +124,79 @@ def _convert(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def _sample_pdf_bytes() -> bytes:
+    """The bundled 2-page sample invoice, generated in memory so the
+    demo works from an installed package with no clone at hand."""
+    import io
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import LETTER
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import (
+        PageBreak, Paragraph, SimpleDocTemplate, Table, TableStyle)
+
+    styles = getSampleStyleSheet()
+    style = TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2563eb")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+    ])
+    invoice = [
+        ["Item", "Qty", "Unit Price", "Total"],
+        ["Widget A", "10", "$4.50", "$45.00"],
+        ["Widget B", "3", "$12.99", "$38.97"],
+        ["Service fee", "1", "$25.00", "$25.00"],
+    ]
+    expenses = [
+        ["Date", "Category", "Amount"],
+        ["2026-09-01", "Travel", "$210.40"],
+        ["2026-09-15", "Software", "$49.00"],
+        ["2026-09-28", "Meals", "$86.15"],
+    ]
+    buffer = io.BytesIO()
+    SimpleDocTemplate(buffer, pagesize=LETTER).build([
+        Paragraph("ACME Corp, Invoice #1042", styles["Heading1"]),
+        Table(invoice, style=style),
+        PageBreak(),
+        Paragraph("September expenses", styles["Heading1"]),
+        Table(expenses, style=style),
+    ])
+    return buffer.getvalue()
+
+
+def _demo(args: argparse.Namespace) -> int:
+    """One-command demo: generate the sample invoice PDF, convert
+    it to CSV and XLSX, and print the extracted CSV so the result
+    is visible without opening a spreadsheet."""
+    try:
+        pdf_bytes = _sample_pdf_bytes()
+    except ImportError:
+        print("error: the demo needs reportlab to generate its "
+              "sample PDF: pip install 'tablelift[examples]'",
+              file=sys.stderr)
+        return 2
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sample = out_dir / "sample_invoice.pdf"
+    sample.write_bytes(pdf_bytes)
+    print(f"wrote {sample} (generated sample, 2 pages, 2 tables)")
+    for fmt in ("csv", "xlsx"):
+        data, ext, n_pages, n_tables = convert_pdf(
+            pdf_bytes, max_pages=ABSOLUTE_MAX_PAGES,
+            output_format=fmt)
+        out = out_dir / f"sample_invoice.{ext}"
+        out.write_bytes(data)
+        print(f"wrote {out} ({n_pages} page(s), {n_tables} table(s), "
+              f"format={ext})")
+        if fmt == "csv":
+            print("\nextracted CSV:\n")
+            print(data.decode("utf-8").rstrip())
+    print("\nConvert your own PDF with: "
+          "tablelift convert your-file.pdf -f xlsx")
+    return 0
+
+
 def _serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -156,6 +229,14 @@ def main(argv: list[str] | None = None) -> int:
     p_convert.add_argument("--max-pages", type=int, default=ABSOLUTE_MAX_PAGES,
                            help=f"reject PDFs over this many pages (default: {ABSOLUTE_MAX_PAGES})")
     p_convert.set_defaults(func=_convert)
+
+    p_demo = sub.add_parser(
+        "demo", help="generate a sample invoice PDF, convert it, "
+                     "and print the extracted CSV")
+    p_demo.add_argument("--out-dir", default="tablelift-demo",
+                        help="where to write the sample and its "
+                             "conversions (default: tablelift-demo/)")
+    p_demo.set_defaults(func=_demo)
 
     p_serve = sub.add_parser("serve", help="run the web service")
     p_serve.add_argument("--host", default="127.0.0.1")
