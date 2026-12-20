@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.1.0, working locally, 61/61 end-to-end checks passing.
+**Status:** v0.1.0, working locally, 71/71 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -195,7 +195,7 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 61 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 71 checks: health, convert xlsx/csv/json,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
                                           # landing page, billing 503 without keys, MCP tool,
                                           # AI extraction path (mocked vision model),

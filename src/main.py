@@ -15,14 +15,12 @@ Endpoints:
 """
 from __future__ import annotations
 
-import io
 import os
 import re
 import time
 import uuid
 from collections import defaultdict, deque
 
-import pdfplumber
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
@@ -35,6 +33,7 @@ from .converter import (
     PageLimitError,
     ScannedPDFError,
     convert_pdf,
+    count_pages,
 )
 from .pdf_tool import mcp
 
@@ -211,10 +210,9 @@ async def convert(
 
     # Page count first, so quota + page-limit checks run before extraction.
     try:
-        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            n_pages = len(pdf.pages)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Could not read this file as a PDF.")
+        n_pages = count_pages(pdf_bytes)
+    except InvalidPDFError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     try:
         acct = accounts.check_quota(user_email, n_pages)

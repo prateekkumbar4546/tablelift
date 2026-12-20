@@ -4,6 +4,7 @@ Run from the project root:
     .venv/bin/python tests/test_e2e.py
 
 Covers: /health, /convert (xlsx/csv/json), scanned-PDF rejection,
+password-protected PDF rejection,
 free-tier quota (5/day), page-limit enforcement, landing page, MCP tool,
 and the AI extraction path (mocked vision model): enable/disable, Pro vs
 free, monthly metering, quota exhaustion, fenced/garbage model JSON, and
@@ -279,5 +280,34 @@ with TemporaryDirectory() as tmp:
     with redirect_stderr(errors):
         status = cli([*args, "-o", str(unknown)])
     check("CLI rejects unsupported extensions before writing", status != 0 and not unknown.exists())
+
+print("== password-protected PDF ==")
+import base64 as _b64  # noqa: E402
+
+import pymupdf  # noqa: E402
+
+_locked_doc = pymupdf.open(f"{FIX}/invoice.pdf")
+_locked_buf = io.BytesIO()
+_locked_doc.save(_locked_buf, encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                 user_pw="secret", owner_pw="owner")
+_locked = _locked_buf.getvalue()
+r = client.post("/convert?output_format=xlsx",
+                files={"file": ("locked.pdf", io.BytesIO(_locked), "application/pdf")},
+                data={"email": "locked@example.com"})
+check("password-protected -> 400", r.status_code == 400, f"status={r.status_code}")
+check("password-protected message", "password-protected" in r.json()["detail"])
+_mcp_locked = mcp_pdf_to_excel(_b64.b64encode(_locked).decode(),
+                               "locked-mcp@example.com", "xlsx")
+check("mcp password-protected message",
+      "password-protected" in _mcp_locked.get("error", ""))
+with TemporaryDirectory() as tmp:
+    locked_path = Path(tmp) / "locked.pdf"
+    locked_path.write_bytes(_locked)
+    errors = io.StringIO()
+    with redirect_stderr(errors):
+        status = cli(["convert", str(locked_path)])
+    check("CLI password-protected message", status != 0
+          and "password-protected" in errors.getvalue()
+          and not locked_path.with_suffix(".xlsx").exists())
 
 print(f"\nALL {len(passed)} CHECKS PASSED")

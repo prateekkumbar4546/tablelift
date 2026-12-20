@@ -11,7 +11,7 @@ git clone https://github.com/<owner>/tablelift.git
 cd tablelift
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python tests/test_e2e.py   # 61 checks; all must pass
+.venv/bin/python tests/test_e2e.py   # 71 checks; all must pass
 .venv/bin/uvicorn src.main:app --reload --port 8000
 ```
 
@@ -28,7 +28,7 @@ curl -F "file=@tests/fixtures/invoice.pdf" -F "email=you@example.com" \
   `.env`, `data/`, and `.venv/` are gitignored. If you paste a real key by
   accident, say so in the PR so it can be rotated.
 - **Run the tests before you open a PR.** `.venv/bin/python tests/test_e2e.py`
-  must pass 61/61. Add or update a test when you change conversion, quota,
+  must pass 71/71. Add or update a test when you change conversion, quota,
   billing, or AI-extraction behaviour.
 - **No behaviour change without a test and a README note** if the change
   affects users (new format, new limit, new endpoint).
@@ -50,7 +50,7 @@ Look for issues labelled `good first issue`. Good starters include:
 1. Fork the repo and create a branch from `main`.
 2. Make a focused change, run the tests, and update the README if needed.
 3. Open a PR describing what changed, why, and the test result
-   (paste the `ALL 61 CHECKS PASSED` line, or the new count if you added tests).
+   (paste the `ALL 71 CHECKS PASSED` line, or the new count if you added tests).
 4. Be ready for review questions, the maintainer may ask for a smaller PR.
 
 ## Questions

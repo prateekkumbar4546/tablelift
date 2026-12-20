@@ -22,6 +22,7 @@ from .converter import (
     PageLimitError,
     ScannedPDFError,
     convert_pdf,
+    count_pages,
 )
 
 mcp = FastMCP("tablelift")
@@ -49,15 +50,10 @@ def pdf_to_excel(pdf_base64: str, email: str, output_format: str = "xlsx") -> di
         return {"error": "That didn't look like valid base64 PDF data. Please upload the PDF file again."}
 
     # Page count first so quota/page-limit checks run before heavy extraction.
-    import io
-
-    import pdfplumber
-
     try:
-        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            n_pages = len(pdf.pages)
-    except Exception:
-        return {"error": "I couldn't read that file as a PDF. Please upload a valid PDF."}
+        n_pages = count_pages(pdf_bytes)
+    except InvalidPDFError as exc:
+        return {"error": str(exc)}
 
     try:
         acct = accounts.check_quota(email, n_pages)

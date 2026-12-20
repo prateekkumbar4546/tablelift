@@ -24,6 +24,10 @@ class InvalidPDFError(ValueError):
     """The uploaded bytes are not a readable PDF."""
 
 
+class PasswordProtectedPDFError(InvalidPDFError):
+    """The PDF needs a password before it can be read."""
+
+
 class ScannedPDFError(ValueError):
     """The PDF has no extractable text, almost certainly scanned images."""
 
@@ -45,15 +49,63 @@ def _clean_table(raw_table) -> list:
     return [row for row in cleaned if any(cell for cell in row)]
 
 
+def _is_password_error(exc: BaseException) -> bool:
+    """True if pdfminer rejected the PDF for a missing or wrong password.
+
+    pdfplumber wraps the pdfminer error, so walk the exception chain and
+    args instead of importing pdfminer directly.
+    """
+    seen = set()
+    stack = [exc]
+    while stack:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if type(current).__name__ == "PDFPasswordIncorrect":
+            return True
+        stack.extend(a for a in getattr(current, "args", ()) if isinstance(a, BaseException))
+        for linked in (getattr(current, "__cause__", None),
+                       getattr(current, "__context__", None)):
+            if isinstance(linked, BaseException):
+                stack.append(linked)
+    return False
+
+
+def open_pdf(pdf_bytes: bytes):
+    """Open a PDF, naming the password-protected case plainly.
+
+    Raises PasswordProtectedPDFError for encrypted PDFs that need a
+    password, and InvalidPDFError for anything else unreadable. PDFs
+    encrypted with an empty user password open normally.
+    """
+    try:
+        return pdfplumber.open(io.BytesIO(pdf_bytes))
+    except Exception as exc:
+        if _is_password_error(exc):
+            raise PasswordProtectedPDFError(
+                "This PDF is password-protected. Please remove the password "
+                "and upload it again."
+            ) from exc
+        raise InvalidPDFError("Could not read this file as a PDF.") from exc
+
+
+def count_pages(pdf_bytes: bytes) -> int:
+    """Page count for quota checks, with the same errors as open_pdf."""
+    with open_pdf(pdf_bytes) as pdf:
+        return len(pdf.pages)
+
+
 def extract_pages(pdf_bytes: bytes, max_pages: int) -> list[PageResult]:
-    """Extract tables + text from a PDF. Raises InvalidPDFError / ScannedPDFError / PageLimitError."""
+    """Extract tables + text from a PDF.
+
+    Raises PasswordProtectedPDFError, InvalidPDFError, ScannedPDFError,
+    or PageLimitError.
+    """
     if len(pdf_bytes) > ABSOLUTE_MAX_BYTES:
         raise InvalidPDFError(f"File is larger than {ABSOLUTE_MAX_BYTES // (1024*1024)} MB.")
 
-    try:
-        pdf = pdfplumber.open(io.BytesIO(pdf_bytes))
-    except Exception as exc:  # corrupt / not a PDF at all
-        raise InvalidPDFError("Could not read this file as a PDF.") from exc
+    pdf = open_pdf(pdf_bytes)
 
     with pdf:
         n_pages = len(pdf.pages)
