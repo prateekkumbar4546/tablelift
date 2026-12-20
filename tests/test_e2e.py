@@ -281,6 +281,57 @@ with TemporaryDirectory() as tmp:
         status = cli([*args, "-o", str(unknown)])
     check("CLI rejects unsupported extensions before writing", status != 0 and not unknown.exists())
 
+print("== CLI batch conversion ==")
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    invoice = root / "invoice.pdf"
+    invoice.write_bytes((Path(FIX) / "invoice.pdf").read_bytes())
+    sample = root / "sample_invoice.pdf"
+    sample.write_bytes((Path(__file__).parent.parent / "examples"
+                        / "sample_invoice.pdf").read_bytes())
+    scanned = root / "scanned_table.pdf"
+    scanned.write_bytes((Path(FIX) / "scanned_table.pdf").read_bytes())
+    out_dir = root / "converted"
+    check("CLI batch writes one output per input",
+          cli(["convert", str(invoice), str(sample), "-f", "csv",
+               "--out-dir", str(out_dir)]) == 0
+          and b"Widget A," in (out_dir / "invoice.csv").read_bytes()
+          and b"Widget A," in (out_dir / "sample_invoice.csv").read_bytes())
+    errors = io.StringIO()
+    with redirect_stderr(errors):
+        status = cli(["convert", str(invoice), str(scanned), str(sample),
+                      "-f", "json", "--out-dir", str(root / "mixed")])
+    check("CLI batch reports a scanned file without stopping the rest",
+          status != 0 and "scanned_table.pdf" in errors.getvalue()
+          and (root / "mixed" / "invoice.json").exists()
+          and (root / "mixed" / "sample_invoice.json").exists()
+          and not (root / "mixed" / "scanned_table.json").exists())
+    folder = root / "folder"
+    folder.mkdir()
+    (folder / "a.pdf").write_bytes(invoice.read_bytes())
+    (folder / "b.PDF").write_bytes(sample.read_bytes())
+    (folder / "notes.txt").write_text("not a pdf")
+    check("CLI converts the PDFs in a directory",
+          cli(["convert", str(folder), "-f", "csv",
+               "--out-dir", str(root / "from_folder")]) == 0
+          and (root / "from_folder" / "a.csv").exists()
+          and (root / "from_folder" / "b.csv").exists())
+    single = root / "single.csv"
+    with redirect_stderr(errors):
+        status = cli(["convert", str(invoice), str(sample), "-o", str(single)])
+    check("CLI rejects --output for a batch before writing",
+          status != 0 and not single.exists())
+    twin_dir = root / "twin"
+    twin_dir.mkdir()
+    twin = twin_dir / "invoice.pdf"
+    twin.write_bytes(sample.read_bytes())
+    with redirect_stderr(errors):
+        status = cli(["convert", str(invoice), str(twin), "-f", "csv",
+                      "--out-dir", str(root / "clash")])
+    check("CLI batch does not overwrite a same-named output",
+          status != 0 and "overwrite" in errors.getvalue()
+          and b"Widget A," in (root / "clash" / "invoice.csv").read_bytes())
+
 print("== password-protected PDF ==")
 import base64 as _b64  # noqa: E402
 

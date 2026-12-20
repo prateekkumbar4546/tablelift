@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.1.0, working locally, 71/71 end-to-end checks passing.
+**Status:** v0.1.0, working locally, 76/76 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -53,6 +53,20 @@ The CLI infers the format from the output extension (`.xlsx`, `.csv` or
 `.json`, case-insensitive). Without an extension it uses `-f` or defaults
 to XLSX. An unsupported extension or a mismatch such as `-f json -o invoice.csv`
 stops the command before it writes the file.
+
+Batch conversion takes several inputs at once, files and/or directories
+(the PDFs directly inside a directory, not recursive), and writes one
+output per input:
+
+```bash
+.venv/bin/tablelift convert invoice1.pdf invoice2.pdf -f csv --out-dir converted/
+.venv/bin/tablelift convert invoices/ -f xlsx --out-dir converted/
+```
+
+Every file is attempted: a scanned or invalid PDF is reported by name
+and the rest still convert. The exit code is non-zero if any file
+failed, and a batch never overwrites one output with another input of
+the same name. `-o` stays single-file only; use `--out-dir` for batches.
 
 ## Example output
 
@@ -188,14 +202,15 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 - [ ] Magic-link email auth to replace operator-issued tokens
 - [ ] Stripe usage-based billing for metered AI overage
 - [ ] Postgres-backed accounts for multi-instance deployment
-- [ ] TSV export and clearer errors for password-protected PDFs
-      (see the `good first issue` label)
+- [ ] TSV export (see the `good first issue` label)
+- [x] Batch-convert multiple PDFs in one CLI run
+- [x] Clearer errors for password-protected PDFs
 
 ## Test
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 71 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 76 checks: health, convert xlsx/csv/json,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
                                           # landing page, billing 503 without keys, MCP tool,
                                           # AI extraction path (mocked vision model),
