@@ -49,6 +49,58 @@ def _clean_table(raw_table) -> list:
     return [row for row in cleaned if any(cell for cell in row)]
 
 
+# Borderless tables have no ruling lines, so the default line-based
+# strategy finds nothing on the page. The text strategy infers columns
+# from word positions instead. It also happily slices ordinary prose
+# into fake columns, so its output only counts as a table when it
+# passes the shape checks in _looks_like_table; otherwise the page
+# keeps the plain text-line fallback it had before.
+_TEXT_TABLE_SETTINGS = {
+    "vertical_strategy": "text",
+    "horizontal_strategy": "text",
+}
+
+
+def _looks_like_table(rows: list) -> bool:
+    """Shape gate for text-strategy output.
+
+    Real tables have short cells in a regular grid. Prose sliced by
+    word position has long multi-word fragments in most cells and
+    almost no numeric cells, so cell length separates the two. A
+    borderless table with a long description column can still pass
+    when a good share of its cells are numeric.
+    """
+    if len(rows) < 2:
+        return False
+    n_cols = max(len(row) for row in rows)
+    if n_cols < 2:
+        return False
+    filled = [cell for row in rows for cell in row if cell]
+    if len(filled) < 0.5 * len(rows) * n_cols:
+        return False
+    rows_with_two = sum(
+        1 for row in rows if sum(1 for cell in row if cell) >= 2)
+    if rows_with_two < 0.6 * len(rows):
+        return False
+    avg_words = sum(len(cell.split()) for cell in filled) / len(filled)
+    if avg_words <= 2.0:
+        return True
+    numeric_share = (
+        sum(1 for cell in filled if any(ch.isdigit() for ch in cell))
+        / len(filled))
+    return numeric_share >= 0.25 and avg_words <= 3.0
+
+
+def _text_strategy_tables(page) -> list:
+    """Borderless-table fallback for a page with no ruled tables."""
+    tables = []
+    for raw in page.extract_tables(table_settings=_TEXT_TABLE_SETTINGS) or []:
+        cleaned = _clean_table(raw)
+        if cleaned and _looks_like_table(cleaned):
+            tables.append(cleaned)
+    return tables
+
+
 def _is_password_error(exc: BaseException) -> bool:
     """True if pdfminer rejected the PDF for a missing or wrong password.
 
@@ -128,6 +180,11 @@ def extract_pages(pdf_bytes: bytes, max_pages: int) -> list[PageResult]:
                 cleaned = _clean_table(raw)
                 if cleaned:
                     tables.append(cleaned)
+            if not tables and text.strip():
+                # No ruling lines on this page: try the text-position
+                # strategy so borderless tables still extract. The
+                # shape gate inside keeps prose pages as text lines.
+                tables = _text_strategy_tables(page)
 
             text_lines = [ln for ln in (text.splitlines()) if ln.strip()]
             results.append(PageResult(page_number=i, tables=tables, text_lines=text_lines))

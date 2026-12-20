@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.1.0, working locally, 76/76 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 84/84 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -96,7 +96,11 @@ is silently dropped.
 ## Features
 
 - **Formats:** XLSX (sheet per page), CSV (all tables, with page/table
-  markers), JSON (pages → tables + text lines).
+  markers), JSON (pages, tables, and text lines).
+- **Borderless tables:** pages with no ruling lines fall back to a
+  text-position strategy that infers columns from word alignment, with
+  a shape check so ordinary prose pages stay plain text instead of
+  being sliced into fake columns. See the benchmark notes below.
 - **Honest failure:** scanned, corrupt, oversized, and over-page-limit
   PDFs get specific errors, never a silently empty workbook.
 - **Optional AI extraction** for scanned PDFs via any OpenAI-compatible
@@ -109,6 +113,32 @@ is silently dropped.
   headers, request IDs, HMAC-signed account tokens for production mode.
 - **Deployable:** Dockerfile, Render (`render.yaml`), Fly.io (`fly.toml`),
   and Procfile configs included; see [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Benchmark
+
+Measured on a fixed set of 64 synthetic PDFs with known ground truth:
+8 documents each for clean ruled, borderless, multi-page, merged
+cells, currency formats, wrapped text, scanned image-only, and a fake
+PII tier. The score is cell-level F1 (a predicted cell counts when its
+text matches a ground-truth cell). Synthetic documents are a starting
+point, not a claim about real-world files: ruled tiers saturate for
+line-based extraction, which is itself part of the result.
+
+| Extractor | Cell F1 (all 64) | Borderless tier | Scanned tier |
+|---|---:|---:|---:|
+| TableLift v0.1.0 (ruled lines only) | 0.905 | 0.000 | 0.000 |
+| TableLift v0.2.0 (text fallback) | 0.953 | 0.971 | 0.000 |
+| PyMuPDF `find_tables` baseline | 0.905 | 0.000 | 0.000 |
+| Naive text split on whitespace | 0.676 | 0.749 | 0.000 |
+
+Before the fallback, a borderless page produced no table at all
+(F1 0.000). With it, the borderless tier scores 0.971 and no other
+tier moved: clean, currency, merged, wrapped, and PII stayed at
+1.000, multi-page at 0.989. Scanned image-only documents still score
+0.000 on the deterministic path and raise the scanned-PDF error, so
+they route to the optional vision path instead of returning invented
+cells. The remaining borderless misses are split or merged cells in
+wide text columns; check extracted cells before trusting totals.
 
 ## Web service
 
@@ -190,8 +220,12 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 - **Metered AI overage is counted, not charged.** Stripe usage-based
   billing for overage is not wired up yet.
 - **Table detection is heuristic** (pdfplumber). Ruled tables extract
-  best; borderless or heavily merged layouts may need cleanup. The first
-  row of each table is treated as the header.
+  best. Borderless pages use the text-position fallback described
+  above; a page that mixes a ruled table with a borderless one only
+  extracts the ruled table, and a borderless table whose cells are
+  mostly long sentences may be left as text lines by the shape check.
+  Heavily merged layouts may need cleanup. The first row of each table
+  is treated as the header.
 
 ## Roadmap
 
@@ -205,12 +239,14 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 - [ ] TSV export (see the `good first issue` label)
 - [x] Batch-convert multiple PDFs in one CLI run
 - [x] Clearer errors for password-protected PDFs
+- [x] Text-position fallback for borderless tables
 
 ## Test
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 76 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 84 checks: health, convert xlsx/csv/json,
+                                          # borderless tables + prose guard,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
                                           # landing page, billing 503 without keys, MCP tool,
                                           # AI extraction path (mocked vision model),

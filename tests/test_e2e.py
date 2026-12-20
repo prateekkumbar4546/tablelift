@@ -361,4 +361,87 @@ with TemporaryDirectory() as tmp:
           and "password-protected" in errors.getvalue()
           and not locked_path.with_suffix(".xlsx").exists())
 
+print("== borderless tables (text-position fallback) ==")
+from reportlab.lib import colors as _colors  # noqa: E402
+from reportlab.lib.pagesizes import LETTER as _LETTER  # noqa: E402
+from reportlab.lib.styles import getSampleStyleSheet as _styles  # noqa: E402
+from reportlab.platypus import (  # noqa: E402
+    PageBreak as _PageBreak,
+    Paragraph as _Paragraph,
+    SimpleDocTemplate as _Doc,
+    Table as _Table,
+    TableStyle as _TableStyle,
+)
+
+from src.converter import _looks_like_table, extract_pages  # noqa: E402
+
+_sheet = _styles()
+_rows = [
+    ["Item", "Qty", "Unit Price", "Total"],
+    ["Widget A", "10", "$4.50", "$45.00"],
+    ["Widget B", "3", "$12.99", "$38.97"],
+    ["Service fee", "1", "$25.00", "$25.00"],
+]
+
+
+def _make_pdf(elements):
+    buf = io.BytesIO()
+    _Doc(buf, pagesize=_LETTER).build(elements)
+    return buf.getvalue()
+
+
+_borderless = _make_pdf([
+    _Paragraph("Invoice 1042", _sheet["Heading1"]),
+    _Table(_rows),  # no grid style: a borderless table
+])
+_pages = extract_pages(_borderless, max_pages=10)
+check("borderless table extracted", _pages[0].tables == [_rows],
+      str(_pages[0].tables))
+r = client.post("/convert?output_format=csv",
+                files={"file": ("borderless.pdf", io.BytesIO(_borderless),
+                                "application/pdf")},
+                data={"email": "borderless@example.com"})
+check("borderless via API", r.status_code == 200
+      and r.headers.get("X-Tables") == "1"
+      and b"Widget A,10,$4.50,$45.00" in r.content,
+      f"status={r.status_code}")
+
+_prose_text = " ".join(
+    ["The quarterly report describes revenue growth across every region "
+     "and notes that hiring slowed during the winter months while "
+     "customer retention improved steadily."] * 4)
+_prose = _make_pdf([
+    _Paragraph("Quarterly report", _sheet["Heading1"]),
+    _Paragraph(_prose_text, _sheet["BodyText"]),
+])
+_pages = extract_pages(_prose, max_pages=10)
+check("prose page is not sliced into a fake table",
+      _pages[0].tables == [] and len(_pages[0].text_lines) > 1,
+      str(_pages[0].tables))
+
+_ruled = _Table(_rows, style=_TableStyle(
+    [("GRID", (0, 0), (-1, -1), 0.5, _colors.grey)]))
+_mixed = _make_pdf([_ruled, _PageBreak(), _Table(_rows)])
+_pages = extract_pages(_mixed, max_pages=10)
+check("ruled page then borderless page both extract",
+      [p.tables for p in _pages] == [[_rows], [_rows]])
+
+_list = _make_pdf([_Paragraph(x, _sheet["BodyText"])
+                   for x in ["Apples", "Bananas", "Cherries", "Dates"]])
+check("single-column list stays text",
+      extract_pages(_list, max_pages=10)[0].tables == [])
+
+check("shape gate rejects prose-like rows", not _looks_like_table([
+    ["The quarterly report describes", "revenue growth across"],
+    ["every region and notes that", "hiring slowed during"],
+    ["the winter months while", "customer retention improved"],
+]))
+check("shape gate accepts short-cell rows", _looks_like_table(_rows))
+check("shape gate accepts long cells with numeric columns",
+      _looks_like_table([
+          ["Item", "Description", "Qty", "Total"],
+          ["Widget A", "A sturdy widget for everyday use", "10", "$45.00"],
+          ["Widget B", "Compact model with spare parts", "3", "$38.97"],
+      ]))
+
 print(f"\nALL {len(passed)} CHECKS PASSED")

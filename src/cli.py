@@ -27,7 +27,7 @@ from .converter import (
     convert_pdf,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 OUTPUT_FORMATS = ("xlsx", "csv", "json")
 
 

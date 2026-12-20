@@ -37,7 +37,7 @@ from .converter import (
 )
 from .pdf_tool import mcp
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 CHALLENGE_TOKEN = os.environ.get("OPENAI_APPS_CHALLENGE_TOKEN", "")
 
 app = FastAPI(title="TableLift", version=APP_VERSION)
