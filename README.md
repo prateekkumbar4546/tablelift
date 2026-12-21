@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 86/86 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 98/98 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -94,13 +94,26 @@ Date,Category,Amount
 
 The XLSX output has one sheet per page (`Page 1`, `Page 2`), the first row
 of each table styled as a header, and column widths fitted to content.
-Pages without tables fall back to their text, one line per row, so nothing
-is silently dropped.
+Data cells that are unambiguously numbers, currency amounts, percentages,
+or dates are written as typed Excel values with matching display formats,
+so a Total column can be summed and an Amount column sorted without
+cleanup: `10`, `$45.00`, `12.5%`, and `2026-09-01` arrive as a number, a
+currency amount, a percentage, and a date, not as text. CSV and JSON keep
+the extracted strings verbatim. Pages without tables fall back to their
+text, one line per row, so nothing is silently dropped.
 
 ## Features
 
 - **Formats:** XLSX (sheet per page), CSV (all tables, with page/table
   markers), JSON (pages, tables, and text lines).
+- **Typed Excel cells:** quantities, currency amounts (including
+  accounting negatives such as `($45.00)`), percentages, and unambiguous
+  dates become real Excel values with display formats that match the
+  source text. Ambiguous values stay text on purpose: codes with leading
+  zeros, long identifier-like digit strings, and slash dates that could
+  be month-first or day-first. Extracted cells that look like spreadsheet
+  formulas are written as inert text in XLSX and quoted in CSV, never as
+  live formulas.
 - **Borderless tables:** pages with no ruling lines fall back to a
   text-position strategy that infers columns from word alignment, with
   a shape check so ordinary prose pages stay plain text instead of
@@ -230,6 +243,12 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
   mostly long sentences may be left as text lines by the shape check.
   Heavily merged layouts may need cleanup. The first row of each table
   is treated as the header.
+- **Cell typing is conservative.** XLSX typing covers plain and grouped
+  numbers, `$`/`€`/`£`/`¥` amounts, percentages, ISO dates, and dates
+  with a spelled-out month. Slash dates (`09/01/2026`), decimal-comma
+  amounts (`1.234,56`), fractions, and ranges stay text rather than
+  being guessed, and header rows always stay text so year labels are
+  not reformatted.
 
 ## Roadmap
 
@@ -244,12 +263,15 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 - [x] Batch-convert multiple PDFs in one CLI run
 - [x] Clearer errors for password-protected PDFs
 - [x] Text-position fallback for borderless tables
+- [x] Typed XLSX cells (numbers, currency, percentages, dates) with a
+      spreadsheet formula guard
 
 ## Test
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 84 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 98 checks: health, convert xlsx/csv/json,
+                                          # typed XLSX cells + formula guard,
                                           # borderless tables + prose guard,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
                                           # landing page, billing 503 without keys, MCP tool,

@@ -73,7 +73,7 @@ wb = load_workbook(io.BytesIO(r.content))
 check("two sheets", wb.sheetnames == ["Page 1", "Page 2"], str(wb.sheetnames))
 ws = wb["Page 1"]
 check("header row", ws["A1"].value == "Item" and ws["D1"].value == "Total")
-check("data row", ws["A2"].value == "Widget A" and ws["D4"].value == "$25.00")
+check("data row", ws["A2"].value == "Widget A" and ws["D4"].value == 25.0)
 
 print("== /convert csv ==")
 r = post_convert(f"{FIX}/invoice.pdf", fmt="csv", email="csv@example.com")
@@ -165,7 +165,7 @@ try:
     check("ai extracted header", r.headers.get("X-AI-Extracted") == "true")
     wb2 = load_workbook(io.BytesIO(r.content))
     check("ai xlsx content", wb2["Page 1"]["A2"].value == "Gadget X"
-          and wb2["Page 1"]["D3"].value == "$49.00")
+          and wb2["Page 1"]["D3"].value == 49.0)
 
     # 3. Monthly AI quota is metered.
     st = client.get("/billing/status", params={"email": "aipro@example.com"}).json()
@@ -456,5 +456,69 @@ check("shape gate accepts long cells with numeric columns",
           ["Widget A", "A sturdy widget for everyday use", "10", "$45.00"],
           ["Widget B", "Compact model with spare parts", "3", "$38.97"],
       ]))
+
+print("== typed XLSX cells and formula guard ==")
+from datetime import date as _date  # noqa: E402
+
+from src.converter import PageResult, to_csv, to_json, to_xlsx  # noqa: E402
+
+_typed_pages = [PageResult(page_number=1, tables=[[
+    ["Item", "2026", "Qty", "Total", "Share", "Date", "Code"],
+    ["Widget A", "10", "3", "$1,234.56", "12.5%", "2026-09-01", "00123"],
+    ["Refund", "(2)", "-1", "($45.00)", "-3%", "Sep 15, 2026", "09/01/2026"],
+    ["Fee", "45-", "1,000", "€99.90", "12 %", "2026-13-01", "1234567890123456"],
+    ["=SUM(D2:D4)", "+cmd", "@SUM(D2:D4)", "12,34,567.89", "1/2",
+     "10-20", "1,2,3"],
+]]), PageResult(page_number=2, text_lines=["=cmd line", "plain text"])]
+_twb = load_workbook(io.BytesIO(to_xlsx(_typed_pages)))
+_tws = _twb["Page 1"]
+check("xlsx quantities and currency are typed numbers",
+      _tws["B2"].value == 10 and _tws["C2"].value == 3
+      and _tws["D2"].value == 1234.56
+      and _tws["D2"].number_format == '"$"#,##0.00'
+      and _tws["D4"].value == 99.90
+      and _tws["D4"].number_format == '"€"0.00')
+check("xlsx accounting and trailing-minus negatives are typed",
+      _tws["B3"].value == -2 and _tws["D3"].value == -45.0
+      and _tws["B4"].value == -45 and _tws["C4"].value == 1000)
+check("xlsx percentages are typed fractions with percent format",
+      _tws["E2"].value == 0.125 and _tws["E2"].number_format == "0.0%"
+      and _tws["E3"].value == -0.03 and _tws["E4"].value == 0.12)
+check("xlsx unambiguous dates are typed, ambiguous ones stay text",
+      _tws["F2"].value == _date(2026, 9, 1) or str(_tws["F2"].value).startswith("2026-09-01"))
+check("xlsx month-name date typed, slash and invalid dates stay text",
+      str(_tws["F3"].value).startswith("2026-09-15")
+      and _tws["G3"].value == "09/01/2026"
+      and _tws["F4"].value == "2026-13-01")
+check("xlsx identifiers and non-numbers stay text",
+      _tws["G2"].value == "00123"
+      and _tws["G4"].value == "1234567890123456"
+      and _tws["E5"].value == "1/2" and _tws["F5"].value == "10-20"
+      and _tws["G5"].value == "1,2,3")
+check("xlsx header year stays a text label",
+      _tws["B1"].value == "2026" and _tws["B1"].data_type == "s")
+check("xlsx indian-grouped amount is typed",
+      _tws["D5"].value == 1234567.89)
+check("xlsx formula-like cells are inert text, not formulas",
+      _tws["A5"].value == "=SUM(D2:D4)" and _tws["A5"].data_type == "s"
+      and _tws["B5"].data_type == "s" and _tws["C5"].data_type == "s"
+      and _twb["Page 2"]["A1"].value == "=cmd line"
+      and _twb["Page 2"]["A1"].data_type == "s")
+_csv_text = to_csv(_typed_pages).decode("utf-8")
+check("csv formula-like cells are quoted, signed numbers untouched",
+      "'=SUM(D2:D4)" in _csv_text and "'+cmd" in _csv_text
+      and "'=cmd line" in _csv_text and ",-1," in _csv_text
+      and "$1,234.56" in _csv_text)
+check("json keeps extracted strings verbatim",
+      json.loads(to_json(_typed_pages))["pages"][0]["tables"][0][1][3]
+      == "$1,234.56")
+_sample_pages = extract_pages(
+    (Path(__file__).parent.parent / "examples"
+     / "sample_invoice.pdf").read_bytes(), max_pages=10)
+_swb = load_workbook(io.BytesIO(to_xlsx(_sample_pages)))
+_totals = [_swb["Page 1"][f"D{r}"].value for r in (2, 3, 4)]
+check("xlsx sample totals sum like a spreadsheet",
+      all(isinstance(v, (int, float)) for v in _totals)
+      and abs(sum(_totals) - 108.97) < 1e-9, str(_totals))
 
 print(f"\nALL {len(passed)} CHECKS PASSED")

@@ -33,8 +33,10 @@ def pdf_to_excel(pdf_base64: str, email: str, output_format: str = "xlsx") -> di
     """Convert a text-based PDF into an Excel workbook.
 
     Extracts every table from the PDF and returns a .xlsx file with one
-    sheet per page. Use when the user uploads a PDF and asks to turn it
-    into Excel / a spreadsheet.
+    sheet per page. Numbers, currency amounts, percentages, and dates
+    are typed Excel values, so totals can be summed right away. Use
+    when the user uploads a PDF and asks to turn it into Excel / a
+    spreadsheet.
 
     Args:
         pdf_base64: The PDF file content, base64-encoded.

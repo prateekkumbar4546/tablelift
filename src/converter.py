@@ -8,7 +8,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from dataclasses import dataclass, field
+from datetime import date, datetime
 
 import pdfplumber
 from openpyxl import Workbook
@@ -47,6 +49,202 @@ def _clean_table(raw_table) -> list:
     cleaned = [[(cell or "").strip() for cell in row] for row in raw_table]
     # Drop fully-empty rows.
     return [row for row in cleaned if any(cell for cell in row)]
+
+
+# ---------------------------------------------------------------------------
+# Typed spreadsheet cells.
+#
+# Extraction yields strings, but a workbook of strings cannot be summed,
+# sorted by amount, or charted: Excel treats "$45.00" and "10" as text.
+# The XLSX writer therefore converts a cell to a real number, currency
+# amount, percentage, or date when the text is unambiguously one of
+# those, and gives it a display format that matches the source text
+# (decimal places, thousands separators, currency symbol). Anything
+# ambiguous stays text on purpose: codes with leading zeros ("00123"),
+# long digit strings that are really identifiers, slash dates that could
+# be month-first or day-first ("09/01/2026"), fractions, and ranges.
+# CSV and JSON keep the extracted strings verbatim, apart from the
+# formula guard in to_csv.
+# ---------------------------------------------------------------------------
+
+# Integer part with optional thousands separators, optional fraction.
+# Also accepts a bare fraction such as ".5".
+_NUMBER_TOKEN = r"(?:\d[\d,]*(?:\.\d+)?|\.\d+)"
+_CURRENCY = r"[$€£¥]"
+
+
+def _valid_grouping(int_part: str) -> bool:
+    """True for western (1,234,567) or Indian (12,34,567) grouping."""
+    groups = int_part.split(",")
+    if any(not group.isdigit() for group in groups):
+        return False
+    if len(groups[-1]) != 3 or not 1 <= len(groups[0]) <= 3:
+        return False
+    middle = groups[1:-1]
+    return (all(len(group) == 3 for group in middle)
+            or (len(groups[0]) <= 2
+                and all(len(group) == 2 for group in middle)))
+
+
+def _parse_number_token(token: str):
+    """Parse a bare number token.
+
+    Returns (value, decimal_places, grouped) or None when the token
+    should stay text: bad comma grouping, a leading zero that marks a
+    code rather than a quantity, or more digits than a spreadsheet
+    cell can hold exactly (15 significant digits).
+    """
+    if "." in token:
+        int_part, frac_part = token.split(".", 1)
+    else:
+        int_part, frac_part = token, ""
+    grouped = "," in int_part
+    if grouped and not _valid_grouping(int_part):
+        return None
+    digits = int_part.replace(",", "")
+    if len(digits) > 1 and digits.startswith("0"):
+        return None
+    if len(digits) + len(frac_part) > 15:
+        return None
+    if frac_part:
+        return float(f"{digits or '0'}.{frac_part}"), len(frac_part), grouped
+    return int(digits), 0, grouped
+
+
+def _number_format(decimals: int, grouped: bool, prefix: str = "",
+                   suffix: str = "") -> str:
+    base = "#,##0" if grouped else "0"
+    if decimals:
+        base += "." + "0" * decimals
+    return f"{prefix}{base}{suffix}"
+
+
+_DATE_FORMATS = (
+    (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d"),
+    (r"\d{4}/\d{2}/\d{2}", "%Y/%m/%d"),
+    (r"\d{1,2} [A-Za-z]{3,9} \d{4}", "%d %b %Y"),
+    (r"\d{1,2} [A-Za-z]{3,9} \d{4}", "%d %B %Y"),
+    (r"[A-Za-z]{3,9} \d{1,2},? \d{4}", "%b %d, %Y"),
+    (r"[A-Za-z]{3,9} \d{1,2},? \d{4}", "%B %d, %Y"),
+    (r"[A-Za-z]{3,9} \d{1,2},? \d{4}", "%b %d %Y"),
+    (r"[A-Za-z]{3,9} \d{1,2},? \d{4}", "%B %d %Y"),
+    (r"\d{1,2}-[A-Za-z]{3,9}-\d{4}", "%d-%b-%Y"),
+    (r"\d{1,2}-[A-Za-z]{3,9}-\d{4}", "%d-%B-%Y"),
+)
+
+
+def _parse_date(text: str) -> date | None:
+    """Unambiguous dates only: ISO order or a spelled-out month.
+
+    Slash dates such as 09/01/2026 stay text because month-first and
+    day-first readings disagree and guessing would silently move the
+    date. Returns a date or None.
+    """
+    for pattern, fmt in _DATE_FORMATS:
+        if not re.fullmatch(pattern, text):
+            continue
+        try:
+            parsed = datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+        if 1900 <= parsed.year <= 2100:
+            return parsed
+    return None
+
+
+def _typed_cell(text: str):
+    """Convert extracted text to a typed spreadsheet value.
+
+    Returns (value, number_format). Text that is not unambiguously a
+    number, currency amount, percentage, or date comes back unchanged
+    with a None format.
+    """
+    stripped = text.strip()
+    if not stripped:
+        return text, None
+
+    parsed_date = _parse_date(stripped)
+    if parsed_date is not None:
+        return parsed_date, "yyyy-mm-dd"
+
+    # Percentages: "12.5%", "-3 %".
+    match = re.fullmatch(rf"([+-]?)\s*({_NUMBER_TOKEN})\s*%", stripped)
+    if match:
+        parsed = _parse_number_token(match.group(2))
+        if parsed is not None:
+            value, decimals, grouped = parsed
+            if match.group(1) == "-":
+                value = -value
+            return value / 100, _number_format(decimals, grouped, suffix="%")
+        return text, None
+
+    # Accounting negatives: "(1,234.56)", "($1,234.56)".
+    match = re.fullmatch(
+        rf"\(\s*({_CURRENCY})?\s*({_NUMBER_TOKEN})\s*\)", stripped)
+    if match:
+        parsed = _parse_number_token(match.group(2))
+        if parsed is not None:
+            value, decimals, grouped = parsed
+            symbol = match.group(1)
+            prefix = f'"{symbol}"' if symbol else ""
+            return -value, _number_format(decimals, grouped, prefix=prefix)
+        return text, None
+
+    # Currency: "$1,234.56", "-$45.00", "$-45.00", "$ 45", "45.00 $",
+    # and the trailing-minus style some statements use, "$45.00-".
+    match = re.fullmatch(
+        rf"([+-]?)\s*({_CURRENCY})\s*([+-]?)\s*({_NUMBER_TOKEN})(-?)",
+        stripped)
+    if not match:
+        match = re.fullmatch(
+            rf"([+-]?)\s*({_NUMBER_TOKEN})\s*({_CURRENCY})(-?)", stripped)
+        if match:
+            sign, token, symbol, trailing = match.groups()
+            inner_sign = ""
+        else:
+            sign = token = symbol = trailing = inner_sign = None
+    else:
+        sign, symbol, inner_sign, token, trailing = match.groups()
+    if match:
+        if sign and inner_sign:
+            return text, None
+        parsed = _parse_number_token(token)
+        if parsed is None:
+            return text, None
+        value, decimals, grouped = parsed
+        if sign == "-" or inner_sign == "-" or trailing:
+            value = -value
+        return value, _number_format(decimals, grouped,
+                                     prefix=f'"{symbol}"')
+
+    # Plain numbers, including a trailing minus: "10", "1,234.5", "45-".
+    match = re.fullmatch(rf"([+-]?)\s*({_NUMBER_TOKEN})(-?)", stripped)
+    if match:
+        sign, token, trailing = match.groups()
+        if sign and trailing:
+            return text, None
+        parsed = _parse_number_token(token)
+        if parsed is None:
+            return text, None
+        value, decimals, grouped = parsed
+        if sign == "-" or trailing:
+            value = -value
+        return value, _number_format(decimals, grouped)
+
+    return text, None
+
+
+def _formula_like(text: str) -> bool:
+    """True when a spreadsheet could read this text as a formula.
+
+    Extracted cells are untrusted input: a PDF cell containing
+    "=SUM(...)" or "+cmd|..." must land in the workbook or CSV as
+    inert text, never as a live formula. Plain signed numbers are
+    typed as numbers before this check matters, and a lone "-"
+    placeholder is not a formula.
+    """
+    stripped = text.strip()
+    return len(stripped) > 1 and stripped[0] in "=+-@"
 
 
 # Borderless tables have no ruling lines, so the default line-based
@@ -198,18 +396,35 @@ def extract_pages(pdf_bytes: bytes, max_pages: int) -> list[PageResult]:
         return results
 
 
-def _autosize_columns(ws, max_width: int = 50) -> None:
-    for col in ws.columns:
-        widest = 0
-        col_letter = get_column_letter(col[0].column)
-        for cell in col:
-            if cell.value:
-                widest = max(widest, len(str(cell.value)))
-        ws.column_dimensions[col_letter].width = min(widest + 2, max_width)
+def _write_xlsx_cell(ws, row: int, column: int, value, typed: bool = True):
+    """Write one cell, typing unambiguous values and defusing formulas.
+
+    Header rows and loose text lines pass typed=False: a year header
+    such as "2026" is a label, not a quantity, and prose lines should
+    never be reinterpreted. The formula guard applies either way.
+    """
+    if typed and isinstance(value, str):
+        cell_value, number_format = _typed_cell(value)
+    else:
+        cell_value, number_format = value, None
+    cell = ws.cell(row=row, column=column, value=cell_value)
+    if number_format:
+        cell.number_format = number_format
+    if isinstance(cell_value, str) and _formula_like(cell_value):
+        # openpyxl would otherwise store "=..." as a live formula.
+        cell.data_type = "s"
+        cell.quotePrefix = True
+    return cell
 
 
 def to_xlsx(pages: list[PageResult]) -> bytes:
-    """One sheet per page; tables on a page are stacked with a blank row between."""
+    """One sheet per page; tables on a page are stacked with a blank row between.
+
+    Data cells that are unambiguously numbers, currency amounts,
+    percentages, or dates are written as typed values with matching
+    display formats, so totals can be summed and amounts sorted in
+    Excel. Headers stay text. See _typed_cell for what stays text.
+    """
     wb = Workbook()
     # openpyxl starts with one default sheet: reuse it for page 1.
     header_font = Font(bold=True, color="FFFFFF")
@@ -219,6 +434,13 @@ def to_xlsx(pages: list[PageResult]) -> bytes:
         ws = wb.active if idx == 0 else wb.create_sheet()
         ws.title = f"Page {page.page_number}"
         row = 1
+        # Column widths follow the source text, which is wider than
+        # the typed value once a currency symbol or separators are
+        # rendered by the number format.
+        widths: dict[int, int] = {}
+
+        def note_width(column: int, value) -> None:
+            widths[column] = max(widths.get(column, 0), len(str(value)))
 
         if page.tables:
             for t_idx, table in enumerate(page.tables):
@@ -226,7 +448,9 @@ def to_xlsx(pages: list[PageResult]) -> bytes:
                     row += 1  # blank separator row between tables
                 for r_idx, cells in enumerate(table):
                     for c_idx, value in enumerate(cells, start=1):
-                        cell = ws.cell(row=row, column=c_idx, value=value)
+                        cell = _write_xlsx_cell(
+                            ws, row, c_idx, value, typed=r_idx > 0)
+                        note_width(c_idx, value)
                         if r_idx == 0:  # treat first row as header
                             cell.font = header_font
                             cell.fill = header_fill
@@ -234,32 +458,55 @@ def to_xlsx(pages: list[PageResult]) -> bytes:
         else:
             # No tables on this page: fall back to the page's text, one line per row.
             for line in page.text_lines:
-                ws.cell(row=row, column=1, value=line)
+                _write_xlsx_cell(ws, row, 1, line, typed=False)
+                note_width(1, line)
                 row += 1
             if not page.text_lines:
-                ws.cell(row=row, column=1, value="(no extractable content on this page)")
+                _write_xlsx_cell(
+                    ws, row, 1, "(no extractable content on this page)",
+                    typed=False)
 
-        _autosize_columns(ws)
+        for column, width in widths.items():
+            ws.column_dimensions[get_column_letter(column)].width = min(
+                width + 2, 50)
 
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
 
 
+def _csv_cell(value):
+    """Defuse spreadsheet formula injection in CSV output.
+
+    A cell such as "=cmd|..." or "+cmd|..." is prefixed with a single
+    quote so spreadsheet apps import it as text. Signed numbers stay
+    untouched so they still import as numbers.
+    """
+    if isinstance(value, str) and _formula_like(value):
+        typed_value, _ = _typed_cell(value)
+        if isinstance(typed_value, str):
+            return "'" + value.strip()
+    return value
+
+
 def to_csv(pages: list[PageResult]) -> bytes:
-    """All tables flattened into one CSV, with page/table marker rows."""
+    """All tables flattened into one CSV, with page/table marker rows.
+
+    Cell text is verbatim except for the formula guard in _csv_cell.
+    """
     buf = io.StringIO()
     writer = csv.writer(buf)
     for page in pages:
         if page.tables:
             for t_idx, table in enumerate(page.tables, start=1):
                 writer.writerow([f"# Page {page.page_number}, Table {t_idx}"])
-                writer.writerows(table)
+                writer.writerows(
+                    [[_csv_cell(cell) for cell in row] for row in table])
                 writer.writerow([])
         else:
             writer.writerow([f"# Page {page.page_number} (text)"])
             for line in page.text_lines:
-                writer.writerow([line])
+                writer.writerow([_csv_cell(line)])
             writer.writerow([])
     return buf.getvalue().encode("utf-8")
 
