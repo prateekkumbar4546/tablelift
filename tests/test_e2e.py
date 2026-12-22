@@ -376,7 +376,9 @@ with TemporaryDirectory() as tmp:
 
 print("== borderless tables (text-position fallback) ==")
 from reportlab.lib import colors as _colors  # noqa: E402
+from reportlab.lib.enums import TA_JUSTIFY as _JUSTIFY  # noqa: E402
 from reportlab.lib.pagesizes import LETTER as _LETTER  # noqa: E402
+from reportlab.lib.styles import ParagraphStyle as _ParagraphStyle  # noqa: E402
 from reportlab.lib.styles import getSampleStyleSheet as _styles  # noqa: E402
 from reportlab.platypus import (  # noqa: E402
     PageBreak as _PageBreak,
@@ -431,6 +433,38 @@ _pages = extract_pages(_prose, max_pages=10)
 check("prose page is not sliced into a fake table",
       _pages[0].tables == [] and len(_pages[0].text_lines) > 1,
       str(_pages[0].tables))
+
+# Number-heavy prose used to pass the shape gate: the sliced cells are
+# short and many contain digits, so cell length and digit share cannot
+# tell it from a table. The inferred column boundaries cut through
+# words on most lines, which real table gutters never do.
+_numeric_prose_text = " ".join(
+    ["Revenue rose 12 percent to 4.2 million dollars in 2026 while "
+     "costs fell 3 percent to 1.8 million and headcount grew by 240 "
+     "people across 14 offices during the year."] * 4)
+_justified = _ParagraphStyle("justified", parent=_sheet["BodyText"],
+                             alignment=_JUSTIFY)
+for _label, _style in [("numeric prose", _sheet["BodyText"]),
+                       ("justified numeric prose", _justified)]:
+    _numeric_prose = _make_pdf([
+        _Paragraph("Quarterly report", _sheet["Heading1"]),
+        _Paragraph(_numeric_prose_text, _style),
+    ])
+    _pages = extract_pages(_numeric_prose, max_pages=10)
+    check(f"{_label} is not sliced into a fake table",
+          _pages[0].tables == [] and len(_pages[0].text_lines) > 1,
+          str(_pages[0].tables))
+
+_text_only_rows = [
+    ["Name", "City", "Status"],
+    ["Ana Ruiz", "Austin", "Active"],
+    ["Ben Cole", "Denver", "Paused"],
+    ["Cora Lin", "Miami", "Active"],
+    ["Dan Fox", "Boise", "Closed"],
+]
+check("borderless text-only table still extracts",
+      extract_pages(_make_pdf([_Table(_text_only_rows)]),
+                    max_pages=10)[0].tables == [_text_only_rows])
 
 _ruled = _Table(_rows, style=_TableStyle(
     [("GRID", (0, 0), (-1, -1), 0.5, _colors.grey)]))

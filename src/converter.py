@@ -251,8 +251,9 @@ def _formula_like(text: str) -> bool:
 # strategy finds nothing on the page. The text strategy infers columns
 # from word positions instead. It also happily slices ordinary prose
 # into fake columns, so its output only counts as a table when it
-# passes the shape checks in _looks_like_table; otherwise the page
-# keeps the plain text-line fallback it had before.
+# passes the shape checks in _looks_like_table and the geometry check
+# in _boundaries_cut_through_text; otherwise the page keeps the plain
+# text-line fallback it had before.
 _TEXT_TABLE_SETTINGS = {
     "vertical_strategy": "text",
     "horizontal_strategy": "text",
@@ -289,12 +290,60 @@ def _looks_like_table(rows: list) -> bool:
     return numeric_share >= 0.25 and avg_words <= 3.0
 
 
+def _boundaries_cut_through_text(words: list, table) -> bool:
+    """True when inferred column boundaries slice through running text.
+
+    In a real table every column boundary sits in the gutter between
+    columns, so no word straddles it. A spanning title or a stray
+    footer line can cross a boundary, but only on its own line. When
+    the text strategy slices prose into fake columns, the boundaries
+    land wherever word alignment suggests, which is inside words on
+    most lines: cells come out as fragments such as "pe" and "rcent".
+    Cell shape alone cannot catch number-heavy prose, whose sliced
+    cells are short and full of digits, so this checks the geometry
+    the shape gate cannot see. A candidate whose boundaries cut words
+    on a majority of its text lines is running text, not a table, and
+    the page keeps its plain text lines, which preserve every word.
+    """
+    edges = sorted({round(cell[0], 2)
+                    for row in table.rows for cell in row.cells if cell}
+                   | {round(cell[2], 2)
+                      for row in table.rows for cell in row.cells if cell})
+    interior = edges[1:-1]
+    if not interior:
+        return False
+    x0, top, x1, bottom = table.bbox
+    lines: list = []  # one entry per text line: True if a word is cut
+    for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
+        if not word.get("upright", True):
+            continue
+        centre_x = (word["x0"] + word["x1"]) / 2
+        centre_y = (word["top"] + word["bottom"]) / 2
+        if not (x0 <= centre_x <= x1 and top <= centre_y <= bottom):
+            continue
+        cut = any(word["x0"] < edge - 0.5 and word["x1"] > edge + 0.5
+                  for edge in interior)
+        if lines and abs(word["top"] - lines[-1][0]) <= 2:
+            lines[-1][1] = lines[-1][1] or cut
+        else:
+            lines.append([word["top"], cut])
+    if len(lines) < 2:
+        return False
+    cut_lines = sum(1 for _, cut in lines if cut)
+    return cut_lines * 2 > len(lines)
+
+
 def _text_strategy_tables(page) -> list:
     """Borderless-table fallback for a page with no ruled tables."""
+    candidates = page.find_tables(table_settings=_TEXT_TABLE_SETTINGS) or []
+    if not candidates:
+        return []
+    words = page.extract_words()
     tables = []
-    for raw in page.extract_tables(table_settings=_TEXT_TABLE_SETTINGS) or []:
-        cleaned = _clean_table(raw)
-        if cleaned and _looks_like_table(cleaned):
+    for candidate in candidates:
+        cleaned = _clean_table(candidate.extract())
+        if (cleaned and _looks_like_table(cleaned)
+                and not _boundaries_cut_through_text(words, candidate)):
             tables.append(cleaned)
     return tables
 

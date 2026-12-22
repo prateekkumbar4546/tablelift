@@ -116,8 +116,11 @@ text, one line per row, so nothing is silently dropped.
   live formulas.
 - **Borderless tables:** pages with no ruling lines fall back to a
   text-position strategy that infers columns from word alignment, with
-  a shape check so ordinary prose pages stay plain text instead of
-  being sliced into fake columns. See the benchmark notes below.
+  a shape check and a geometry check so prose pages, including
+  number-heavy prose, stay plain text instead of being sliced into
+  fake columns: a candidate whose inferred column boundaries cut
+  through words on most lines is running text, not a table. See the
+  benchmark notes below.
 - **Honest failure:** scanned, corrupt, oversized, and over-page-limit
   PDFs get specific errors, never a silently empty workbook.
 - **Optional AI extraction** for scanned PDFs via any OpenAI-compatible
