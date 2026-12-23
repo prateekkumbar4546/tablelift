@@ -338,3 +338,17 @@ never commit secrets; keys live in `.env` only.
 **Working product name:** `tablelift` (kebab-case). Changeable, rename
 the `name` in `plugin/plugin.json`, the FastMCP name in `src/pdf_tool.py`,
 and the `title` in `src/main.py`.
+
+## Citation
+
+If you use this software, please cite it:
+
+```bibtex
+@software{tablelift2026,
+  author = {Kumbar, Prateek Kumar},
+  title = {TableLift: PDF tables to clean Excel},
+  version = {0.2.0},
+  year = {2026},
+  url = {https://github.com/prateekkumbar4546/tablelift}
+}
+```

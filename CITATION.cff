@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+title: "TableLift: PDF tables to clean Excel"
+message: "If you use this software, please cite it as below."
+type: software
+authors:
+  - family-names: Kumbar
+    given-names: Prateek Kumar
+abstract: "Extract tables from PDFs into clean Excel workbooks, or CSV and JSON."
+version: 0.2.0
+repository-code: "https://github.com/prateekkumbar4546/tablelift"
+url: "https://github.com/prateekkumbar4546/tablelift"
+license: MIT
