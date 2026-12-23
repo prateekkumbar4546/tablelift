@@ -27,7 +27,7 @@ placeholder domain until the backend has a public HTTPS URL.
 ## 30-second quickstart
 
 ```bash
-git clone https://github.com/<owner>/tablelift.git
+git clone https://github.com/prateekkumbar4546/tablelift.git
 cd tablelift
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
@@ -71,6 +71,23 @@ Every file is attempted: a scanned or invalid PDF is reported by name
 and the rest still convert. The exit code is non-zero if any file
 failed, and a batch never overwrites one output with another input of
 the same name. `-o` stays single-file only; use `--out-dir` for batches.
+
+### Windows PowerShell
+
+With Git and Python installed, open PowerShell in the folder where you keep projects.
+
+```powershell
+git clone https://github.com/prateekkumbar4546/tablelift.git
+cd tablelift
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m src.cli demo
+```
+
+Look in `tablelift-demo\` for the sample PDF and its CSV and XLSX exports.
+If PowerShell blocks activation, skip the activation line and use
+`.\.venv\Scripts\python.exe` in place of `python` for both remaining commands.
 
 ## Example output
 
