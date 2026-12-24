@@ -647,6 +647,42 @@ for _label, _pdf, _expected in [
     check(_label, [p.tables for p in _pages] == _expected,
           str([p.tables for p in _pages]))
 
+# A table split across pages with its header repeated on each page
+# used to come back as separate tables with a header row in the
+# middle of the data. The fragments now stitch into one table under
+# the first header, while separate tables that merely share a
+# header, short or captioned, stay separate.
+_long_rows = [["Item", "Qty", "Total"]] + [
+    [f"Item{i}", str(i), f"${i}.00"] for i in range(1, 80)]
+for _label, _style in [("ruled", _grid), ("borderless", None)]:
+    _pages = extract_pages(_make_pdf([
+        _Table(_long_rows, repeatRows=1, colWidths=[160, 80, 100],
+               style=_style)]), max_pages=10)
+    check(f"{_label} table over three pages stitches into one",
+          len(_pages) == 3
+          and _pages[0].tables == [_long_rows]
+          and _pages[1].tables == [] and _pages[1].continued_from == 1
+          and _pages[2].tables == [] and _pages[2].continued_from == 1,
+          str([(len(p.tables), p.continued_from) for p in _pages]))
+
+_pages = extract_pages(_make_pdf([
+    _Table(_long_rows[:6], colWidths=[160, 80, 100]), _PageBreak(),
+    _Table(_long_rows[:6], colWidths=[160, 80, 100])]), max_pages=10)
+check("short tables with the same header stay separate",
+      [p.tables for p in _pages]
+      == [[_long_rows[:6]], [_long_rows[:6]]]
+      and all(p.continued_from is None for p in _pages))
+
+_pages = extract_pages(_make_pdf([
+    _Table(_long_rows[:35], colWidths=[160, 80, 100]), _PageBreak(),
+    _Paragraph("February sales", _sheet["Heading2"]), _Spacer(1, 10),
+    _Table([_long_rows[0]] + _long_rows[40:45],
+           colWidths=[160, 80, 100])]), max_pages=10)
+check("captioned table after a full page stays separate",
+      len(_pages[0].tables) == 1 and len(_pages[1].tables) == 1
+      and _pages[1].continued_from is None,
+      str([p.tables for p in _pages]))
+
 _list = _make_pdf([_Paragraph(x, _sheet["BodyText"])
                    for x in ["Apples", "Bananas", "Cherries", "Dates"]])
 check("single-column list stays text",
@@ -720,6 +756,22 @@ check("csv formula-like cells are quoted, signed numbers untouched",
 check("json keeps extracted strings verbatim",
       json.loads(to_json(_typed_pages))["pages"][0]["tables"][0][1][3]
       == "$1,234.56")
+_continued_pages = [
+    PageResult(page_number=1, tables=[_long_rows]),
+    PageResult(page_number=2, tables=[],
+               text_lines=["Item Qty Total", "Item35 35 $35.00"],
+               continued_from=1),
+]
+_cwb = load_workbook(io.BytesIO(to_xlsx(_continued_pages)))
+check("xlsx continuation page points at the stitched sheet",
+      _cwb["Page 1"].max_row == len(_long_rows)
+      and "continued from page 1" in _cwb["Page 2"]["A1"].value)
+check("csv and json mark the continuation page, header once",
+      to_csv(_continued_pages).decode("utf-8").count("Item,Qty,Total") == 1
+      and "# Page 2 (table continued from page 1)"
+      in to_csv(_continued_pages).decode("utf-8")
+      and json.loads(to_json(_continued_pages))["pages"][1]
+      ["continued_from"] == 1)
 _sample_pages = extract_pages(
     (Path(__file__).parent.parent / "examples"
      / "sample_invoice.pdf").read_bytes(), max_pages=10)

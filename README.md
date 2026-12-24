@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 120/120 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 126/126 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -161,6 +161,17 @@ text, one line per row, so nothing is silently dropped.
   coming back as fragments and reversed strings. Pages that
   already read correctly are left untouched. See the benchmark
   notes below.
+- **Multi-page tables:** a table that flows onto the next page
+  with its header row repeated there is stitched back into one
+  table under the first header, instead of arriving as separate
+  tables with a header row in the middle of the data. The stitch
+  only happens when the header repeats exactly, the earlier part
+  runs to the foot of its page, and the continuation starts at
+  the head of the next page in the same columns with no new
+  caption above it, so separate tables that merely share a
+  header stay separate. A page that held only a continuation
+  points at the sheet with the full table. See the benchmark
+  notes below.
 - **Honest failure:** scanned, corrupt, oversized, and over-page-limit
   PDFs get specific errors, never a silently empty workbook.
 - **Optional AI extraction** for scanned PDFs via any OpenAI-compatible
@@ -284,6 +295,29 @@ fix: the decision is per page by majority, so a page mixing an
 upright table with a rotated one follows the majority, and a
 rotated scanned page still has no text to judge by and routes to
 the vision path as before.
+
+A multi-page continuation slice
+(`benchmarks/multi_page_continuation.py`, 8 synthetic documents
+with ruled and borderless tables flowing over two or three pages
+with the header repeated on each page, with and without a running
+header and page numbers, plus guards for captioned and short
+tables sharing a header, a captioned table after a full page, and
+a different table after a full page) measured the fragments a
+long table used to arrive as. Cell F1 understates the split,
+because every fragment cell still matches: before the stitch the
+slice scored mean cell F1 0.9878 with 0 of 8 tables exact, the
+misses being the repeated header rows. After it, all 8 documents
+return one table with the header once: mean cell F1 1.0000, 8 of
+8 tables exact, every guard unchanged, and re-running the slices
+above still gives mean cell F1 1.0000 on each. Known limits of
+the fix: a continuation whose header is not repeated, or whose
+earlier part stops short of the foot of its page, stays a
+separate table, and two separate tables with the same header,
+the first filling its page and the second starting at the head
+of the next with no caption, would stitch into one with every
+cell preserved. These slices are synthetic with fictional data;
+they locate failure modes and do not estimate accuracy on real
+documents.
 
 ## Web service
 

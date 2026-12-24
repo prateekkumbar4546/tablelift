@@ -43,6 +43,10 @@ class PageResult:
     page_number: int
     tables: list = field(default_factory=list)      # list of tables; table = list of rows; row = list of str
     text_lines: list = field(default_factory=list)  # fallback when a page has no tables
+    # Set when this page held only the continuation of a table that
+    # started on an earlier page and was stitched into it, so the
+    # writers can point there instead of repeating the page as text.
+    continued_from: int | None = None
 
 
 def _clean_table(raw_table) -> list:
@@ -331,11 +335,6 @@ def _cut_line_count(words: list, table) -> tuple:
 
 
 
-def _text_strategy_tables(page) -> list:
-    """Borderless tables on a page (or cropped band) via word position."""
-    return [table for _, table in _text_strategy_candidates(page)]
-
-
 # Two borderless tables side by side merge into one wide table under
 # the text strategy: every cell text survives, but the table boundary
 # is lost and the columns of two unrelated tables share a grid. The
@@ -515,8 +514,8 @@ def _borderless_beside_ruled(page, ruled_bboxes: list) -> list:
     beside a ruled one is often taller than it. Regions overlap, so
     one table can be found whole in one region and as a fragment in
     another; overlapping candidates are resolved in favour of the
-    one with more cells. Returns (top, x0, rows) triples so the
-    caller can merge everything back into reading order. The same
+    one with more cells. Returns (bbox, rows) pairs so the caller
+    can merge everything back into reading order. The same
     gates as the no-ruled-table fallback apply per region, so prose
     next to a ruled table stays prose.
     """
@@ -586,7 +585,7 @@ def _borderless_beside_ruled(page, ruled_bboxes: list) -> list:
         if any(overlaps(bbox, other) for other in accepted):
             continue
         accepted.append(bbox)
-        found.append((bbox[1], bbox[0], rows))
+        found.append((bbox, rows))
     return found
 
 
@@ -739,6 +738,123 @@ def _derotated_bytes(pdf_bytes: bytes, pages: list):
         return None
 
 
+# A long table flows onto the next page and the generator repeats
+# the header row there so the page reads on its own. Read page by
+# page, that one table used to come back as two or three tables,
+# each with its own header, and the repeated headers had to be
+# deleted and the fragments pasted together by hand before the
+# result could be sorted or summed. The fragments are stitched
+# back into one table, under the first header, only when every
+# signal agrees it is one table continuing: the header row repeats
+# exactly, the earlier fragment runs to the foot of its page, the
+# later fragment starts at the head of the next page in the same
+# columns, and no new caption sits above it (a running header,
+# repeated word for word, and page numbers do not count). Two
+# separate tables that merely share a header, a captioned table
+# after a full page, and a continuation whose header is not
+# repeated all stay separate, as they did before.
+_CONTINUATION_BOTTOM_SHARE = 0.80  # fragment ends in the last fifth
+_CONTINUATION_TOP_SHARE = 0.18     # fragment starts in the first fifth
+_PAGE_NUMBER_LINE = re.compile(r"(page )?\d+( of \d+)?", re.IGNORECASE)
+
+
+def _reading_order(placed: list) -> list:
+    """(bbox, rows) pairs in reading order: top to bottom, then
+    left to right. Tables at the same height have tops within a
+    row of each other (a ruled grid starts above its first text
+    line), so near-equal tops group together and the left table
+    of a side-by-side pair comes first."""
+    ordered = []
+    group = []
+    for item in sorted(placed, key=lambda item: item[0][1]):
+        if group and item[0][1] - group[0][0][1] > 12:
+            ordered += sorted(group, key=lambda i: i[0][0])
+            group = []
+        group.append(item)
+    ordered += sorted(group, key=lambda i: i[0][0])
+    return ordered
+
+
+def _lines_above(words: list, top: float) -> set:
+    """Normalised text lines above a table, page numbers aside."""
+    lines: list = []  # [top, [words]] per text line, top to bottom
+    for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
+        if word["bottom"] > top - 2:
+            continue
+        if lines and abs(word["top"] - lines[-1][0]) <= 2:
+            lines[-1][1].append(word["text"])
+        else:
+            lines.append([word["top"], [word["text"]]])
+    return {line for _, parts in lines
+            if not _PAGE_NUMBER_LINE.fullmatch(
+                line := " ".join(parts).strip().lower())}
+
+
+def _header_key(row: list):
+    """Normalised header row, or None when it cannot be one: a
+    header has at least two filled cells and is not all numbers,
+    so a repeated data row never counts as a repeated header."""
+    key = tuple(re.sub(r"\s+", " ", cell).strip().lower()
+                for cell in row)
+    filled = [cell for cell in key if cell]
+    if len(filled) < 2:
+        return None
+    if all(_typed_cell(cell)[1] is not None for cell in filled):
+        return None
+    return key
+
+
+def _stitch_continuations(pages: list, placed_pages: list) -> None:
+    """Merge each repeated-header continuation fragment into the
+    table it continues, in place. placed_pages holds, per page,
+    the (bbox, rows, lines_above, page_height) of each table in
+    reading order; rows lists are shared with the PageResults."""
+    open_table = None  # the table a fragment on this page may join
+    for page, placed in zip(pages, placed_pages):
+        if not placed:
+            open_table = None  # a page with no table breaks the chain
+            continue
+        stitched = False
+        if open_table is not None:
+            bbox, rows, above, height = placed[0]
+            header = _header_key(rows[0]) if len(rows) >= 2 else None
+            if (header is not None
+                    and header == open_table["header"]
+                    and len(rows[0]) == open_table["n_cols"]
+                    and open_table["bbox"][3]
+                    >= _CONTINUATION_BOTTOM_SHARE
+                    * open_table["height"]
+                    and bbox[1] <= _CONTINUATION_TOP_SHARE * height
+                    and abs(bbox[0] - open_table["bbox"][0]) <= 16
+                    and not (above - open_table["above"])):
+                # One table continuing: keep its data rows under
+                # the first header, drop the repeated header, and
+                # follow the fragment so a third page can join too.
+                open_table["rows"].extend(rows[1:])
+                open_table["bbox"] = bbox
+                open_table["above"] = above
+                open_table["height"] = height
+                page.tables.remove(rows)
+                if not page.tables:
+                    page.continued_from = open_table["page_number"]
+                stitched = True
+        if page.tables:
+            bbox, rows, above, height = placed[-1]
+            if not (stitched and len(placed) == 1):
+                open_table = {
+                    "rows": rows,
+                    "header": _header_key(rows[0])
+                    if len(rows) >= 2 else None,
+                    "n_cols": len(rows[0]) if rows else 0,
+                    "bbox": bbox,
+                    "above": above,
+                    "height": height,
+                    "page_number": page.page_number,
+                }
+                if open_table["header"] is None:
+                    open_table = None
+
+
 def extract_pages(pdf_bytes: bytes, max_pages: int) -> list[PageResult]:
     """Extract tables + text from a PDF.
 
@@ -772,6 +888,7 @@ def extract_pages(pdf_bytes: bytes, max_pages: int) -> list[PageResult]:
 def _extract_open_pdf(pdf) -> list[PageResult]:
     """Tables + text for every page of an opened PDF."""
     results: list[PageResult] = []
+    placed_pages: list = []
     total_text_chars = 0
     for i, page in enumerate(pdf.pages, start=1):
         text = page.extract_text() or ""
@@ -787,37 +904,32 @@ def _extract_open_pdf(pdf) -> list[PageResult]:
             # one. Checking only when no ruled table exists used
             # to drop it silently, so look in the regions outside
             # the ruled tables too and merge in reading order.
-            merged = [(bbox[1], bbox[0], rows)
-                      for bbox, rows in ruled]
-            merged += _borderless_beside_ruled(
-                page, [bbox for bbox, _ in ruled])
-            # Reading order: top to bottom, then left to right.
-            # Tables at the same height have tops within a row of
-            # each other (a ruled grid starts above its first
-            # text line), so near-equal tops group together and
-            # the left table of a side-by-side pair comes first.
-            merged.sort(key=lambda item: item[0])
-            ordered = []
-            group = []
-            for item in merged:
-                if group and item[0] - group[0][0] > 12:
-                    ordered += sorted(group, key=lambda i: i[1])
-                    group = []
-                group.append(item)
-            ordered += sorted(group, key=lambda i: i[1])
-            tables = [rows for _, _, rows in ordered]
+            placed = _reading_order(
+                ruled + _borderless_beside_ruled(
+                    page, [bbox for bbox, _ in ruled]))
         elif ruled:
-            tables = [rows for _, rows in ruled]
+            placed = _reading_order(ruled)
         elif text.strip():
             # No ruling lines on this page: try the text-position
             # strategy so borderless tables still extract. The
             # shape gate inside keeps prose pages as text lines.
-            tables = _text_strategy_tables(page)
+            placed = _reading_order(_text_strategy_candidates(page))
         else:
-            tables = []
+            placed = []
 
+        words = page.extract_words() if placed else []
+        placed_pages.append([
+            (bbox, rows, _lines_above(words, bbox[1]), page.height)
+            for bbox, rows in placed])
         text_lines = [ln for ln in (text.splitlines()) if ln.strip()]
-        results.append(PageResult(page_number=i, tables=tables, text_lines=text_lines))
+        results.append(PageResult(
+            page_number=i,
+            tables=[rows for _, rows in placed],
+            text_lines=text_lines))
+
+    # A table split across pages with its header repeated comes
+    # back as one table; see _stitch_continuations.
+    _stitch_continuations(results, placed_pages)
 
     has_any_table = any(p.tables for p in results)
     if total_text_chars == 0 and not has_any_table:
@@ -887,6 +999,14 @@ def to_xlsx(pages: list[PageResult]) -> bytes:
                             cell.font = header_font
                             cell.fill = header_fill
                     row += 1
+        elif page.continued_from is not None:
+            # The page held only the continuation of an earlier
+            # table, stitched into that page's sheet. Point there
+            # instead of repeating the fragment as loose text.
+            note = (f"(table continued from page "
+                    f"{page.continued_from}; see that sheet)")
+            _write_xlsx_cell(ws, row, 1, note, typed=False)
+            note_width(1, note)
         else:
             # No tables on this page: fall back to the page's text, one line per row.
             for line in page.text_lines:
@@ -935,6 +1055,11 @@ def to_csv(pages: list[PageResult]) -> bytes:
                 writer.writerows(
                     [[_csv_cell(cell) for cell in row] for row in table])
                 writer.writerow([])
+        elif page.continued_from is not None:
+            writer.writerow([
+                f"# Page {page.page_number} (table continued from "
+                f"page {page.continued_from})"])
+            writer.writerow([])
         else:
             writer.writerow([f"# Page {page.page_number} (text)"])
             for line in page.text_lines:
@@ -944,12 +1069,13 @@ def to_csv(pages: list[PageResult]) -> bytes:
 
 
 def to_json(pages: list[PageResult]) -> bytes:
-    payload = {
-        "pages": [
-            {"page": p.page_number, "tables": p.tables, "text_lines": p.text_lines}
-            for p in pages
-        ]
-    }
+    payload = {"pages": []}
+    for p in pages:
+        entry = {"page": p.page_number, "tables": p.tables,
+                 "text_lines": p.text_lines}
+        if p.continued_from is not None:
+            entry["continued_from"] = p.continued_from
+        payload["pages"].append(entry)
     return json.dumps(payload, indent=2).encode("utf-8")
 
 
