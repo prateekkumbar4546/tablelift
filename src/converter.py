@@ -252,7 +252,7 @@ def _formula_like(text: str) -> bool:
 # from word positions instead. It also happily slices ordinary prose
 # into fake columns, so its output only counts as a table when it
 # passes the shape checks in _looks_like_table and the geometry check
-# in _boundaries_cut_through_text; otherwise the page keeps the plain
+# in _cut_line_count; otherwise the page keeps the plain
 # text-line fallback it had before.
 _TEXT_TABLE_SETTINGS = {
     "vertical_strategy": "text",
@@ -290,9 +290,8 @@ def _looks_like_table(rows: list) -> bool:
     return numeric_share >= 0.25 and avg_words <= 3.0
 
 
-def _boundaries_cut_through_text(words: list, table,
-                                 strict: bool = False) -> bool:
-    """True when inferred column boundaries slice through running text.
+def _cut_line_count(words: list, table) -> tuple:
+    """(lines with a word cut by a boundary, total text lines).
 
     In a real table every column boundary sits in the gutter between
     columns, so no word straddles it. A spanning title or a stray
@@ -305,17 +304,14 @@ def _boundaries_cut_through_text(words: list, table,
     boundaries cut words, while the candidate box itself ends in the
     middle of words on most lines. Cell shape alone cannot catch
     number-heavy prose, whose sliced cells are short and full of
-    digits, so this checks the geometry the shape gate cannot see. A
-    candidate whose boundaries cut words on a majority of its text
-    lines is running text, not a table, and the page keeps its plain
-    text lines, which preserve every word.
+    digits, so this checks the geometry the shape gate cannot see.
     """
     edges = sorted({round(cell[0], 2)
                     for row in table.rows for cell in row.cells if cell}
                    | {round(cell[2], 2)
                       for row in table.rows for cell in row.cells if cell})
     if len(edges) < 3:
-        return False
+        return 0, 0
     x0, top, x1, bottom = table.bbox
     lines: list = []  # one entry per text line: True if a word is cut
     for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
@@ -331,16 +327,8 @@ def _boundaries_cut_through_text(words: list, table,
             lines[-1][1] = lines[-1][1] or cut
         else:
             lines.append([word["top"], cut])
-    if len(lines) < 2:
-        return False
-    cut_lines = sum(1 for _, cut in lines if cut)
-    if strict:
-        # A band split is only accepted when every boundary sits in
-        # a gutter. Sliced prose can keep cut lines under half once
-        # a paragraph is read on its own, because there are fewer
-        # lines to vote, so the majority rule is too weak there.
-        return cut_lines > 0
-    return cut_lines * 2 > len(lines)
+    return sum(1 for _, cut in lines if cut), len(lines)
+
 
 
 def _text_strategy_tables(page) -> list:
@@ -418,7 +406,8 @@ _BAND_GAP_RATIO = 1.45
 _BAND_GAP_MIN = 24
 
 
-def _band_split(page, words):
+def _band_split(page, words, ratio=_BAND_GAP_RATIO,
+                min_gap=_BAND_GAP_MIN):
     """(top_crop, bottom_crop) split at a wide empty horizontal band,
     or None when the lines form one evenly spaced block."""
     lines = []  # [top, bottom] per text line, top to bottom
@@ -435,7 +424,7 @@ def _band_split(page, words):
     ordered = sorted(gaps)
     median = ordered[len(ordered) // 2]
     widest = max(range(len(gaps)), key=lambda i: gaps[i])
-    if gaps[widest] < max(_BAND_GAP_MIN, _BAND_GAP_RATIO * median):
+    if gaps[widest] < max(min_gap, ratio * median):
         return None
     if widest < 1 or widest > len(lines) - 3:
         return None  # a band needs at least two lines to be a table
@@ -451,12 +440,37 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
     a stacked-table split, also rejects any candidate whose column
     boundaries cut through a word."""
     words = page.extract_words()
+    embedded = []
     bands = _band_split(page, words)
     if bands is not None:
         sides = [_text_strategy_candidates(crop, strict=True)
                  for crop in bands]
         if all(sides):
             return [candidate for side in sides for candidate in side]
+        # A borderless table embedded in prose, the usual report
+        # page, splits into a table band and a prose band. Requiring
+        # both sides to be tables drops the table entirely, or keeps
+        # it with the prose sliced into fake rows when the prose is
+        # the minority of lines. So the table side is kept as a
+        # fallback, used only when reading the page whole fails the
+        # gates or slices through words on more than one line (a
+        # spanning title accounts for one). The strict gates and a
+        # three-row minimum keep a prose band from qualifying.
+        embedded = [candidate for side in sides for candidate in side
+                    if len(candidate[1]) >= 3]
+    if not embedded:
+        # The gap between a paragraph and a table is often smaller
+        # than the gap between two tables, so the embedded fallback
+        # also tries a looser split. It only ever supplies the
+        # fallback above; a clean whole-page reading still wins, and
+        # the strict gates still guard each band.
+        bands = _band_split(page, words, ratio=1.3, min_gap=20)
+        if bands is not None:
+            sides = [_text_strategy_candidates(crop, strict=True)
+                     for crop in bands]
+            embedded = [candidate for side in sides
+                        for candidate in side
+                        if len(candidate[1]) >= 3]
     split = _gutter_split(page, words)
     if split is not None:
         sides = [_text_strategy_candidates(crop, strict=strict)
@@ -464,15 +478,28 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
         if all(sides):
             return [candidate for side in sides for candidate in side]
     candidates = page.find_tables(table_settings=_TEXT_TABLE_SETTINGS) or []
-    if not candidates:
-        return []
     tables = []
+    contaminated = False
     for candidate in candidates:
         cleaned = _clean_table(candidate.extract())
-        if (cleaned and _looks_like_table(cleaned)
-                and not _boundaries_cut_through_text(
-                    words, candidate, strict=strict)):
-            tables.append((candidate.bbox, cleaned))
+        if not (cleaned and _looks_like_table(cleaned)):
+            continue
+        cut_lines, total_lines = _cut_line_count(words, candidate)
+        # A candidate whose boundaries cut words on a majority of its
+        # lines is running text, not a table. Strict mode, for split
+        # bands, rejects any cut at all: sliced prose can keep cut
+        # lines under half once a paragraph is read on its own,
+        # because there are fewer lines to vote.
+        if total_lines >= 2 and (cut_lines > 0 if strict
+                                 else cut_lines * 2 > total_lines):
+            continue
+        tables.append((candidate.bbox, cleaned))
+        if cut_lines >= 2:
+            contaminated = True
+    if tables and not contaminated:
+        return tables
+    if embedded:
+        return embedded
     return tables
 
 

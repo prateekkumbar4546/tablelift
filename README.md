@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 112/112 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 116/116 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -147,7 +147,12 @@ text, one line per row, so nothing is silently dropped.
   Two or more borderless tables stacked on one page are split at a
   wide empty band between them, and each band must pass the same
   gates with no inferred boundary cutting through a word, so
-  stacked prose paragraphs stay prose. See the benchmark notes
+  stacked prose paragraphs stay prose. A borderless table embedded
+  in prose, with paragraphs above or below it, is extracted the
+  same way: when reading the page whole fails the gates or slices
+  through words on more than one line, the table band is kept and
+  the prose band is left as text, instead of the table being lost
+  or the prose arriving as fake rows. See the benchmark notes
   below.
 - **Honest failure:** scanned, corrupt, oversized, and over-page-limit
   PDFs get specific errors, never a silently empty workbook.
@@ -235,6 +240,23 @@ least 1.45 times the median line spacing to split, so tables set
 close together still merge or drop, and a single table with a
 section gap that large can split into two tables with its cells
 preserved.
+
+A prose-embedded slice (`benchmarks/prose_embedded.py`, 8 synthetic
+documents with a borderless table and ordinary paragraphs on the
+same page, plus guards for prose-only pages, a lone table, and a
+footnote line) measured the usual report page. Before the fix, a
+table between paragraphs was lost entirely or kept with the prose
+sliced into fake rows under it: mean cell F1 0.4361 and 0 of 10
+tables exact. After it, all 8 documents return their tables clean:
+mean cell F1 1.0000, 10 of 10 tables exact, every guard unchanged,
+and re-running the side-by-side and stacked slices still gives mean
+cell F1 1.0000 on both. Known limits of the fix: the paragraph and
+the table need a line gap of at least 20 points and at least 1.3
+times the median line spacing between them, so prose set tight
+against a table can still merge into it or hide it, and an embedded
+table needs at least three rows to be kept this way. These slices
+are synthetic with fictional data; they locate failure modes and do
+not estimate accuracy on real documents.
 
 ## Web service
 
@@ -350,7 +372,7 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 112 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 116 checks: health, convert xlsx/csv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked and
                                           # side-by-side layouts + prose guards,

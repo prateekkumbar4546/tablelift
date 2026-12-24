@@ -582,6 +582,42 @@ check("stacked prose paragraphs are not sliced into fake tables",
       _pages[0].tables == [] and len(_pages[0].text_lines) > 1,
       str(_pages[0].tables))
 
+# A borderless table embedded in prose, the usual report page, used
+# to be lost entirely when paragraphs sat above and below it, or kept
+# with the prose sliced into fake rows when the prose was the
+# minority of lines. The band split now keeps the table band when
+# reading the page whole fails the gates or slices through words on
+# more than one line, while prose-only pages stay prose.
+for _label, _elements, _expected in [
+    ("borderless table between prose paragraphs extracts clean",
+     [_Paragraph(_numeric_prose_text, _sheet["BodyText"]),
+      _Spacer(1, 12), _Table(_rows), _Spacer(1, 12),
+      _Paragraph(_prose_text, _sheet["BodyText"])],
+     [_rows]),
+    ("prose below a borderless table is not sliced into rows",
+     [_Table(_rows), _Spacer(1, 6),
+      _Paragraph(_numeric_prose_text, _sheet["BodyText"])],
+     [_rows]),
+    ("borderless tables around a prose paragraph stay two tables",
+     [_Table(_rows), _Spacer(1, 12),
+      _Paragraph(_numeric_prose_text, _sheet["BodyText"]),
+      _Spacer(1, 12), _Table(_region_rows)],
+     [_rows, _region_rows]),
+]:
+    _pages = extract_pages(_make_pdf(_elements), max_pages=10)
+    check(_label, _pages[0].tables == _expected, str(_pages[0].tables))
+
+_pages = extract_pages(_make_pdf([
+    _Paragraph(_numeric_prose_text, _sheet["BodyText"]),
+    _Spacer(1, 12),
+    _Paragraph(_prose_text, _sheet["BodyText"]),
+    _Spacer(1, 12),
+    _Paragraph(_numeric_prose_text, _sheet["BodyText"]),
+]), max_pages=10)
+check("prose paragraphs alone are not sliced into a fake table",
+      _pages[0].tables == [] and len(_pages[0].text_lines) > 1,
+      str(_pages[0].tables))
+
 _list = _make_pdf([_Paragraph(x, _sheet["BodyText"])
                    for x in ["Apples", "Bananas", "Cherries", "Dates"]])
 check("single-column list stays text",
