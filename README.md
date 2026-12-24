@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 108/108 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 112/112 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -144,7 +144,11 @@ text, one line per row, so nothing is silently dropped.
   the borderless table being silently dropped. Two borderless
   tables side by side are split at a wide empty gutter between
   them; with a narrow gutter they still merge into one wide table.
-  See the benchmark notes below.
+  Two or more borderless tables stacked on one page are split at a
+  wide empty band between them, and each band must pass the same
+  gates with no inferred boundary cutting through a word, so
+  stacked prose paragraphs stay prose. See the benchmark notes
+  below.
 - **Honest failure:** scanned, corrupt, oversized, and over-page-limit
   PDFs get specific errors, never a silently empty workbook.
 - **Optional AI extraction** for scanned PDFs via any OpenAI-compatible
@@ -213,6 +217,24 @@ points between them to split, a single table with a wider empty
 column gap than that can split into two tables with its cells
 preserved, and a borderless table squeezed into a strip narrower
 than 48 points beside a ruled table is not checked.
+
+A stacked slice (`benchmarks/stacked_borderless.py`, 8 synthetic
+documents with two or three borderless tables one below another,
+with and without captions, plus guards for stacked prose paragraphs
+and a single table) measured the layout the checks above still
+missed. Read as one page, the text strategy has to infer one column
+grid for two unrelated tables: before the band split it returned no
+table at all on 7 of the 8 documents and one merged table on the
+eighth, for mean cell F1 0.1077 and 0 of 17 tables exact. After
+the split, all 8 documents return every table: mean cell F1 1.0000,
+17 of 17 tables exact, the prose guard still returns no table, and
+re-running the side-by-side slice still gives mean cell F1 1.0000
+with 16 of 16 tables exact. Known limits of the fix: stacked
+tables need a gap between text lines of at least 24 points and at
+least 1.45 times the median line spacing to split, so tables set
+close together still merge or drop, and a single table with a
+section gap that large can split into two tables with its cells
+preserved.
 
 ## Web service
 
@@ -328,9 +350,10 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 98 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 112 checks: health, convert xlsx/csv/json,
                                           # typed XLSX cells + formula guard,
-                                          # borderless tables + prose guard,
+                                          # borderless tables, stacked and
+                                          # side-by-side layouts + prose guards,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
                                           # landing page, billing 503 without keys, MCP tool,
                                           # AI extraction path (mocked vision model),

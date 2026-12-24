@@ -290,7 +290,8 @@ def _looks_like_table(rows: list) -> bool:
     return numeric_share >= 0.25 and avg_words <= 3.0
 
 
-def _boundaries_cut_through_text(words: list, table) -> bool:
+def _boundaries_cut_through_text(words: list, table,
+                                 strict: bool = False) -> bool:
     """True when inferred column boundaries slice through running text.
 
     In a real table every column boundary sits in the gutter between
@@ -333,6 +334,12 @@ def _boundaries_cut_through_text(words: list, table) -> bool:
     if len(lines) < 2:
         return False
     cut_lines = sum(1 for _, cut in lines if cut)
+    if strict:
+        # A band split is only accepted when every boundary sits in
+        # a gutter. Sliced prose can keep cut lines under half once
+        # a paragraph is read on its own, because there are fewer
+        # lines to vote, so the majority rule is too weak there.
+        return cut_lines > 0
     return cut_lines * 2 > len(lines)
 
 
@@ -394,13 +401,66 @@ def _gutter_split(page, words):
             page.crop((split, top, x1, bottom)))
 
 
-def _text_strategy_candidates(page) -> list:
+# Two borderless tables stacked on one page, one below the other,
+# defeat the text strategy read as a whole: it has to infer one
+# column grid for two unrelated tables, so it merges them into one
+# table, splits multi-word cells at phantom boundaries, or rejects
+# the page as prose and returns no table at all. The signal that
+# separates them is a vertical gap between text lines far larger
+# than the line spacing inside either table. Only a gap at least
+# this much larger than the median line spacing splits, and only
+# when both bands pass the usual gates on their own, so prose
+# paragraphs, a caption above its table, and a table whose lower
+# section is a lone totals row stay unsplit. A single table with a
+# section gap that large, with at least two rows on each side, would
+# still split; its cells are preserved, as two tables instead of one.
+_BAND_GAP_RATIO = 1.45
+_BAND_GAP_MIN = 24
+
+
+def _band_split(page, words):
+    """(top_crop, bottom_crop) split at a wide empty horizontal band,
+    or None when the lines form one evenly spaced block."""
+    lines = []  # [top, bottom] per text line, top to bottom
+    for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
+        if not word.get("upright", True):
+            continue
+        if lines and abs(word["top"] - lines[-1][0]) <= 2:
+            lines[-1][1] = max(lines[-1][1], word["bottom"])
+        else:
+            lines.append([word["top"], word["bottom"]])
+    if len(lines) < 4:
+        return None
+    gaps = [lines[i + 1][0] - lines[i][0] for i in range(len(lines) - 1)]
+    ordered = sorted(gaps)
+    median = ordered[len(ordered) // 2]
+    widest = max(range(len(gaps)), key=lambda i: gaps[i])
+    if gaps[widest] < max(_BAND_GAP_MIN, _BAND_GAP_RATIO * median):
+        return None
+    if widest < 1 or widest > len(lines) - 3:
+        return None  # a band needs at least two lines to be a table
+    split = (lines[widest][1] + lines[widest + 1][0]) / 2
+    x0, top, x1, bottom = page.bbox
+    return (page.crop((x0, top, x1, split)),
+            page.crop((x0, split, x1, bottom)))
+
+
+def _text_strategy_candidates(page, strict: bool = False) -> list:
     """(bbox, cleaned rows) for each borderless candidate that passes
-    the shape and geometry gates."""
+    the shape and geometry gates. Strict mode, used for the bands of
+    a stacked-table split, also rejects any candidate whose column
+    boundaries cut through a word."""
     words = page.extract_words()
+    bands = _band_split(page, words)
+    if bands is not None:
+        sides = [_text_strategy_candidates(crop, strict=True)
+                 for crop in bands]
+        if all(sides):
+            return [candidate for side in sides for candidate in side]
     split = _gutter_split(page, words)
     if split is not None:
-        sides = [_text_strategy_candidates(crop) for crop in split]
+        sides = [_text_strategy_candidates(crop, strict=strict)
+                 for crop in split]
         if all(sides):
             return [candidate for side in sides for candidate in side]
     candidates = page.find_tables(table_settings=_TEXT_TABLE_SETTINGS) or []
@@ -410,7 +470,8 @@ def _text_strategy_candidates(page) -> list:
     for candidate in candidates:
         cleaned = _clean_table(candidate.extract())
         if (cleaned and _looks_like_table(cleaned)
-                and not _boundaries_cut_through_text(words, candidate)):
+                and not _boundaries_cut_through_text(
+                    words, candidate, strict=strict)):
             tables.append((candidate.bbox, cleaned))
     return tables
 

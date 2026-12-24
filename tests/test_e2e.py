@@ -550,6 +550,38 @@ _pages = extract_pages(_side_by_side(
 check("prose beside a ruled table is not a fake second table",
       _pages[0].tables == [_rows], str(_pages[0].tables))
 
+# Two borderless tables stacked on one page used to merge into one
+# table with split cells, or fail the gates as a whole and return no
+# table at all. A wide empty band between them splits the page, and
+# each band must pass the gates on its own with no boundary cutting
+# through a word, so stacked prose paragraphs stay prose.
+for _label, _elements, _expected in [
+    ("two stacked borderless tables stay two tables",
+     [_Table(_rows), _Spacer(1, 22), _Table(_region_rows)],
+     [_rows, _region_rows]),
+    ("captioned stacked borderless tables stay two tables",
+     [_Paragraph("Items sold", _sheet["Heading2"]), _Table(_rows),
+      _Spacer(1, 18),
+      _Paragraph("Revenue by region", _sheet["Heading2"]),
+      _Table(_region_rows)],
+     [_rows, _region_rows]),
+    ("three stacked borderless tables stay three tables",
+     [_Table(_rows), _Spacer(1, 20), _Table(_region_rows),
+      _Spacer(1, 20), _Table(_text_only_rows)],
+     [_rows, _region_rows, _text_only_rows]),
+]:
+    _pages = extract_pages(_make_pdf(_elements), max_pages=10)
+    check(_label, _pages[0].tables == _expected, str(_pages[0].tables))
+
+_pages = extract_pages(_make_pdf([
+    _Paragraph(_numeric_prose_text, _sheet["BodyText"]),
+    _Spacer(1, 22),
+    _Paragraph(_numeric_prose_text, _sheet["BodyText"]),
+]), max_pages=10)
+check("stacked prose paragraphs are not sliced into fake tables",
+      _pages[0].tables == [] and len(_pages[0].text_lines) > 1,
+      str(_pages[0].tables))
+
 _list = _make_pdf([_Paragraph(x, _sheet["BodyText"])
                    for x in ["Apples", "Bananas", "Cherries", "Dates"]])
 check("single-column list stays text",
