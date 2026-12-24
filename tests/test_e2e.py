@@ -509,6 +509,47 @@ _pages = extract_pages(_make_pdf([
 check("prose below a ruled table is not a fake second table",
       _pages[0].tables == [_rows], str(_pages[0].tables))
 
+# Side by side at the same height: the borderless table sits inside
+# the ruled table's vertical span, so no horizontal band contains it.
+# An outer borderless table with a wide empty middle column lays the
+# pair out the way a report page would. Two borderless tables used to
+# merge into one wide table with every cell present but no boundary.
+_grid = _TableStyle([("GRID", (0, 0), (-1, -1), 0.5, _colors.grey)])
+_item_widths = [62, 34, 52, 52]
+_region_widths = [62, 52, 86]
+
+
+def _side_by_side(left, right):
+    return _make_pdf([_Table(
+        [[left, "", right]], colWidths=[200, 68, 200],
+        style=_TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))])
+
+
+for _label, _left, _right, _expected in [
+    ("ruled left, borderless right, same height",
+     _Table(_rows, style=_grid, colWidths=_item_widths),
+     _Table(_region_rows, colWidths=_region_widths),
+     [_rows, _region_rows]),
+    ("borderless left, ruled right, same height",
+     _Table(_region_rows, colWidths=_region_widths),
+     _Table(_rows, style=_grid, colWidths=_item_widths),
+     [_region_rows, _rows]),
+    ("two borderless tables side by side stay two tables",
+     _Table(_rows, colWidths=_item_widths),
+     _Table(_region_rows, colWidths=_region_widths),
+     [_rows, _region_rows]),
+]:
+    _pages = extract_pages(_side_by_side(_left, _right), max_pages=10)
+    check(_label, _pages[0].tables == _expected, str(_pages[0].tables))
+
+# Number-heavy prose beside a ruled table, in the narrow strip the
+# side-by-side check reads, must not become a fake second table.
+_pages = extract_pages(_side_by_side(
+    _Table(_rows, style=_grid, colWidths=_item_widths),
+    _Paragraph(_numeric_prose_text, _sheet["BodyText"])), max_pages=10)
+check("prose beside a ruled table is not a fake second table",
+      _pages[0].tables == [_rows], str(_pages[0].tables))
+
 _list = _make_pdf([_Paragraph(x, _sheet["BodyText"])
                    for x in ["Apples", "Bananas", "Cherries", "Dates"]])
 check("single-column list stays text",

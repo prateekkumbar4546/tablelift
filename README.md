@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 98/98 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 108/108 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -137,12 +137,14 @@ text, one line per row, so nothing is silently dropped.
   number-heavy prose, stay plain text instead of being sliced into
   fake columns: a candidate whose inferred column boundaries cut
   through words on most lines is running text, not a table. A
-  borderless table stacked above or below a ruled table on the same
-  page is extracted too: the bands outside the ruled tables are
-  checked with the same gates and merged back in reading order,
-  instead of the borderless table being silently dropped. A
-  borderless table beside a ruled one at the same height is still
-  missed. See the benchmark notes below.
+  borderless table sharing a page with a ruled table is extracted
+  too, stacked above or below it or beside it at the same height:
+  the bands and side strips outside the ruled tables are checked
+  with the same gates and merged back in reading order, instead of
+  the borderless table being silently dropped. Two borderless
+  tables side by side are split at a wide empty gutter between
+  them; with a narrow gutter they still merge into one wide table.
+  See the benchmark notes below.
 - **Honest failure:** scanned, corrupt, oversized, and over-page-limit
   PDFs get specific errors, never a silently empty workbook.
 - **Optional AI extraction** for scanned PDFs via any OpenAI-compatible
@@ -193,6 +195,24 @@ and re-running the 64-document set after the change gives the same
 micro F1 0.9529 with the same 2,872 correct cells, so no tier there
 moved. Synthetic slices locate failure modes; they do not estimate
 accuracy on real documents.
+
+A side-by-side slice (`benchmarks/side_by_side.py`, 8 synthetic
+documents with two tables at the same height, plus 2 guards with
+number-heavy prose beside a ruled table) measured the layout the
+band check cannot see. Before the side-strip check, a borderless
+table beside a ruled one was dropped and two borderless tables
+merged into one: mean cell F1 0.7875, 8 of 16 tables exact. Cell F1
+alone understates the merge, because every merged cell text still
+matches, so the slice reports exact tables too. After the check,
+all 8 documents return both tables: mean cell F1 1.0000, 16 of 16
+tables exact, and both prose guards still return only the ruled
+table. Re-running the 64-document set after this change again gives
+micro F1 0.9529 with the same 2,872 correct cells. Known limits of
+the fix: two borderless tables need an empty gutter of at least 48
+points between them to split, a single table with a wider empty
+column gap than that can split into two tables with its cells
+preserved, and a borderless table squeezed into a strip narrower
+than 48 points beside a ruled table is not checked.
 
 ## Web service
 
@@ -275,11 +295,12 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
   billing for overage is not wired up yet.
 - **Table detection is heuristic** (pdfplumber). Ruled tables extract
   best. Borderless pages use the text-position fallback described
-  above; a page that mixes a ruled table with a borderless one only
-  extracts the ruled table, and a borderless table whose cells are
-  mostly long sentences may be left as text lines by the shape check.
-  Heavily merged layouts may need cleanup. The first row of each table
-  is treated as the header.
+  above, including beside a ruled table; two borderless tables with
+  a narrow gutter between them still merge into one, and a
+  borderless table whose cells are mostly long sentences may be
+  left as text lines by the shape check. Heavily merged layouts may
+  need cleanup. The first row of each table is treated as the
+  header.
 - **Cell typing is conservative.** XLSX typing covers plain and grouped
   numbers, `$`/`€`/`£`/`¥` amounts, percentages, ISO dates, and dates
   with a spelled-out month. Slash dates (`09/01/2026`), decimal-comma

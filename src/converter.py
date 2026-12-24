@@ -299,30 +299,33 @@ def _boundaries_cut_through_text(words: list, table) -> bool:
     the text strategy slices prose into fake columns, the boundaries
     land wherever word alignment suggests, which is inside words on
     most lines: cells come out as fragments such as "pe" and "rcent".
-    Cell shape alone cannot catch number-heavy prose, whose sliced
-    cells are short and full of digits, so this checks the geometry
-    the shape gate cannot see. A candidate whose boundaries cut words
-    on a majority of its text lines is running text, not a table, and
-    the page keeps its plain text lines, which preserve every word.
+    The candidate's outer edges count too: prose in a narrow strip
+    beside a ruled table can align well enough that few interior
+    boundaries cut words, while the candidate box itself ends in the
+    middle of words on most lines. Cell shape alone cannot catch
+    number-heavy prose, whose sliced cells are short and full of
+    digits, so this checks the geometry the shape gate cannot see. A
+    candidate whose boundaries cut words on a majority of its text
+    lines is running text, not a table, and the page keeps its plain
+    text lines, which preserve every word.
     """
     edges = sorted({round(cell[0], 2)
                     for row in table.rows for cell in row.cells if cell}
                    | {round(cell[2], 2)
                       for row in table.rows for cell in row.cells if cell})
-    interior = edges[1:-1]
-    if not interior:
+    if len(edges) < 3:
         return False
     x0, top, x1, bottom = table.bbox
     lines: list = []  # one entry per text line: True if a word is cut
     for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
         if not word.get("upright", True):
             continue
-        centre_x = (word["x0"] + word["x1"]) / 2
         centre_y = (word["top"] + word["bottom"]) / 2
-        if not (x0 <= centre_x <= x1 and top <= centre_y <= bottom):
+        if not (top <= centre_y <= bottom
+                and word["x0"] < x1 and word["x1"] > x0):
             continue
         cut = any(word["x0"] < edge - 0.5 and word["x1"] > edge + 0.5
-                  for edge in interior)
+                  for edge in edges)
         if lines and abs(word["top"] - lines[-1][0]) <= 2:
             lines[-1][1] = lines[-1][1] or cut
         else:
@@ -338,13 +341,71 @@ def _text_strategy_tables(page) -> list:
     return [table for _, table in _text_strategy_candidates(page)]
 
 
+# Two borderless tables side by side merge into one wide table under
+# the text strategy: every cell text survives, but the table boundary
+# is lost and the columns of two unrelated tables share a grid. The
+# signal that separates them from one wide table is a vertical gutter
+# with no word in it anywhere on the page, far wider than a column
+# gap. Only a gutter at least this wide splits, and only when both
+# sides pass the usual gates on their own, so a single table with an
+# ordinary column gap, and prose in two columns, stay unsplit. A
+# single table whose columns are separated by a wider empty gap than
+# this, with at least two columns on each side, would still split;
+# its cells are preserved, as two tables instead of one.
+_SIDE_GUTTER_MIN = 48
+
+
+def _gutter_split(page, words):
+    """(left_crop, right_crop) split at a wide empty vertical gutter,
+    or None when the words form one block or stacked blocks."""
+    intervals = sorted((w["x0"], w["x1"]) for w in words
+                       if w.get("upright", True))
+    if len(intervals) < 8:
+        return None
+    merged = [list(intervals[0])]
+    for x0, x1 in intervals[1:]:
+        if x0 <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], x1)
+        else:
+            merged.append([x0, x1])
+    gaps = [(merged[i + 1][0] - merged[i][1], merged[i][1],
+             merged[i + 1][0]) for i in range(len(merged) - 1)]
+    if not gaps:
+        return None
+    width, gap_x0, gap_x1 = max(gaps)
+    if width < _SIDE_GUTTER_MIN:
+        return None
+    split = (gap_x0 + gap_x1) / 2
+    left = [w for w in words if w["x1"] <= split]
+    right = [w for w in words if w["x0"] >= split]
+    if len(left) < 4 or len(right) < 4:
+        return None
+    # Side by side means the two blocks share vertical space. Blocks
+    # at different heights are stacked tables, not neighbours, and a
+    # split there would cut a table that only looks offset.
+    overlap = (min(max(w["bottom"] for w in left),
+                   max(w["bottom"] for w in right))
+               - max(min(w["top"] for w in left),
+                     min(w["top"] for w in right)))
+    if overlap < 24:
+        return None
+    x0, top, x1, bottom = page.bbox
+    return (page.crop((x0, top, split, bottom)),
+            page.crop((split, top, x1, bottom)))
+
+
 def _text_strategy_candidates(page) -> list:
     """(bbox, cleaned rows) for each borderless candidate that passes
     the shape and geometry gates."""
+    words = page.extract_words()
+    split = _gutter_split(page, words)
+    if split is not None:
+        sides = [_text_strategy_candidates(crop) for crop in split]
+        if all(sides):
+            return [candidate for side in sides for candidate in side]
     candidates = page.find_tables(table_settings=_TEXT_TABLE_SETTINGS) or []
     if not candidates:
         return []
-    words = page.extract_words()
     tables = []
     for candidate in candidates:
         cleaned = _clean_table(candidate.extract())
@@ -358,32 +419,86 @@ def _borderless_beside_ruled(page, ruled_bboxes: list) -> list:
     """Borderless tables sharing a page with ruled tables.
 
     Running the text strategy on the whole page would sweep the ruled
-    table into the same inferred grid, so the page is split into the
-    horizontal bands above, between, and below the ruled tables and
-    each band is checked on its own. A borderless table beside a ruled
-    one at the same height is still missed; stacked tables, the common
-    report layout, are recovered. Returns (top, rows) pairs so the
+    table into the same inferred grid, so the page outside the ruled
+    tables is checked region by region: the horizontal bands above,
+    between, and below them (stacked tables), and the vertical strips
+    to the left and right of each ruled table (side-by-side tables).
+    The strips run the full page height, because a borderless table
+    beside a ruled one is often taller than it. Regions overlap, so
+    one table can be found whole in one region and as a fragment in
+    another; overlapping candidates are resolved in favour of the
+    one with more cells. Returns (top, x0, rows) triples so the
     caller can merge everything back into reading order. The same
-    gates as the no-ruled-table fallback apply per band, so prose
+    gates as the no-ruled-table fallback apply per region, so prose
     next to a ruled table stays prose.
     """
-    bands = []
+    regions = []  # (x0, top, x1, bottom) crops outside the ruled tables
     cursor = 0.0
     for _, top, _, bottom in sorted(ruled_bboxes, key=lambda b: b[1]):
         if top - cursor >= 24:  # room for at least two text rows
-            bands.append((cursor, top))
+            regions.append((0, cursor, page.width, top))
         cursor = max(cursor, bottom)
     if page.height - cursor >= 24:
-        bands.append((cursor, page.height))
+        regions.append((0, cursor, page.width, page.height))
 
-    found = []
-    for band_top, band_bottom in bands:
-        # Keep the crop clear of the ruling lines at the band edges.
-        crop = page.crop((0, band_top + 2, page.width, band_bottom - 2))
+    for index, (x0, top, x1, bottom) in enumerate(ruled_bboxes):
+        if bottom - top < 24:
+            continue
+        for strip in [(0, 0, x0, page.height),
+                      (x1, 0, page.width, page.height)]:
+            strip = list(strip)
+            # A second ruled table can sit inside this strip (two
+            # ruled tables side by side). Clip the strip clear of it
+            # instead of re-extracting it as a borderless duplicate.
+            for other_index, other in enumerate(ruled_bboxes):
+                if other_index == index:
+                    continue
+                ox0, otop, ox1, obottom = other
+                if obottom <= top or otop >= bottom:
+                    continue  # not beside this ruled table
+                if ox0 >= strip[2] or ox1 <= strip[0]:
+                    continue  # no horizontal overlap either
+                if (ox0 + ox1) / 2 > (strip[0] + strip[2]) / 2:
+                    strip[2] = min(strip[2], ox0)
+                else:
+                    strip[0] = max(strip[0], ox1)
+            if strip[2] - strip[0] >= 48:  # room for two narrow columns
+                regions.append(tuple(strip))
+
+    pool = []
+    seen = set()
+    for x0, top, x1, bottom in regions:
+        # Keep the crop clear of the ruling lines at the region edges.
+        crop = page.crop((x0 + 2, top + 2, x1 - 2, bottom - 2))
         if not crop.extract_words():
             continue
         for bbox, rows in _text_strategy_candidates(crop):
-            found.append((bbox[1], rows))
+            key = tuple(tuple(row) for row in rows)
+            if key in seen:
+                continue  # same table seen from two regions
+            seen.add(key)
+            pool.append((bbox, rows))
+
+    def overlaps(a, b):
+        width = min(a[2], b[2]) - max(a[0], b[0])
+        height = min(a[3], b[3]) - max(a[1], b[1])
+        if width <= 0 or height <= 0:
+            return False
+        smaller = min((a[2] - a[0]) * (a[3] - a[1]),
+                      (b[2] - b[0]) * (b[3] - b[1]))
+        return width * height > 0.1 * smaller
+
+    # Fullest candidate first: a whole table beats the fragment of it
+    # another region produced, and anything overlapping a ruled table
+    # is that table read back as borderless, not a new one.
+    accepted = list(ruled_bboxes)
+    found = []
+    for bbox, rows in sorted(
+            pool, key=lambda item: -sum(len(row) for row in item[1])):
+        if any(overlaps(bbox, other) for other in accepted):
+            continue
+        accepted.append(bbox)
+        found.append((bbox[1], bbox[0], rows))
     return found
 
 
@@ -469,12 +584,27 @@ def extract_pages(pdf_bytes: bytes, max_pages: int) -> list[PageResult]:
             if ruled and text.strip():
                 # A borderless table can share the page with a ruled
                 # one. Checking only when no ruled table exists used
-                # to drop it silently, so look in the bands outside
+                # to drop it silently, so look in the regions outside
                 # the ruled tables too and merge in reading order.
-                merged = [(bbox[1], rows) for bbox, rows in ruled]
+                merged = [(bbox[1], bbox[0], rows)
+                          for bbox, rows in ruled]
                 merged += _borderless_beside_ruled(
                     page, [bbox for bbox, _ in ruled])
-                tables = [rows for _, rows in sorted(merged)]
+                # Reading order: top to bottom, then left to right.
+                # Tables at the same height have tops within a row of
+                # each other (a ruled grid starts above its first
+                # text line), so near-equal tops group together and
+                # the left table of a side-by-side pair comes first.
+                merged.sort(key=lambda item: item[0])
+                ordered = []
+                group = []
+                for item in merged:
+                    if group and item[0] - group[0][0] > 12:
+                        ordered += sorted(group, key=lambda i: i[1])
+                        group = []
+                    group.append(item)
+                ordered += sorted(group, key=lambda i: i[1])
+                tables = [rows for _, _, rows in ordered]
             elif ruled:
                 tables = [rows for _, rows in ruled]
             elif text.strip():
