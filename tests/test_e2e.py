@@ -618,6 +618,35 @@ check("prose paragraphs alone are not sliced into a fake table",
       _pages[0].tables == [] and len(_pages[0].text_lines) > 1,
       str(_pages[0].tables))
 
+# A rotated page used to come back as a table of fragments and
+# reversed strings, with no marker that anything was wrong. Pages
+# whose text does not run left to right are turned upright first,
+# while a page whose rotation flag compensates for sideways-drawn
+# content already reads correctly and must stay untouched.
+def _with_rotation(pdf_bytes, rotations):
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    for index, rotation in rotations.items():
+        doc[index].set_rotation(rotation)
+    return doc.tobytes()
+
+
+for _label, _pdf, _expected in [
+    ("borderless table on a page rotated 90 extracts clean",
+     _with_rotation(_make_pdf([_Table(_rows)]), {0: 90}), [[_rows]]),
+    ("borderless table on a page rotated 180 extracts clean",
+     _with_rotation(_make_pdf([_Table(_rows)]), {0: 180}), [[_rows]]),
+    ("ruled table on a page rotated 270 extracts clean",
+     _with_rotation(_make_pdf([_Table(_rows, style=_grid)]), {0: 270}),
+     [[_rows]]),
+    ("normal page then rotated page both extract",
+     _with_rotation(_make_pdf([_Table(_region_rows), _PageBreak(),
+                               _Table(_rows)]), {1: 90}),
+     [[_region_rows], [_rows]]),
+]:
+    _pages = extract_pages(_pdf, max_pages=10)
+    check(_label, [p.tables for p in _pages] == _expected,
+          str([p.tables for p in _pages]))
+
 _list = _make_pdf([_Paragraph(x, _sheet["BodyText"])
                    for x in ["Apples", "Bananas", "Cherries", "Dates"]])
 check("single-column list stays text",

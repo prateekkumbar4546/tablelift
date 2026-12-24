@@ -637,6 +637,108 @@ def count_pages(pdf_bytes: bytes) -> int:
         return len(pdf.pages)
 
 
+# A rotated page, a landscape table page inside a portrait report, a
+# page turned by a rotation tool, or a table drawn sideways with no
+# rotation flag, carries the same text as an upright page, but both
+# extraction strategies read coordinates as if the text ran left to
+# right. The page used to come back as a table of fragments and
+# reversed strings with no marker that anything was wrong. The fix
+# is to turn the page, not the text: for a page whose characters
+# mostly do not run left to right, try the other page-rotation
+# values and keep the one that makes them readable, then extract
+# from that copy. Pages that already read correctly are never
+# touched, including a page whose rotation flag compensates for
+# sideways-drawn content, and a page with a rotated sidebar or
+# watermark next to upright text keeps the upright reading.
+def _char_direction(char) -> tuple:
+    """Unit text direction (a, b, c, d) from a character matrix.
+
+    Readable text runs left to right and top to bottom, direction
+    near (1, 0, 0, 1). Sideways text swaps the axes, and upside-down
+    text negates them, which the upright flag alone cannot see:
+    upside-down characters still report upright while their strings
+    come out reversed.
+    """
+    matrix = char.get("matrix") or ()
+    if len(matrix) < 4:
+        return (1.0, 0.0, 0.0, 1.0) if char.get("upright", True) \
+            else (0.0, 1.0, -1.0, 0.0)
+    a, b, c, d = matrix[:4]
+    scale_x = (a * a + b * b) ** 0.5 or 1.0
+    scale_y = (c * c + d * d) ** 0.5 or 1.0
+    return (a / scale_x, b / scale_x, c / scale_y, d / scale_y)
+
+
+def _readable_share(page):
+    """Share of the page's characters running left to right, or
+    None when the page has no characters to judge by."""
+    chars = page.chars
+    if not chars:
+        return None
+    readable = 0
+    for char in chars:
+        a, b, c, d = _char_direction(char)
+        if a > 0.7 and d > 0.7 and abs(b) < 0.7 and abs(c) < 0.7:
+            readable += 1
+    return readable / len(chars)
+
+
+def _derotated_bytes(pdf_bytes: bytes, pages: list):
+    """Copy of the PDF with unreadable pages turned upright, or
+    None when every page already reads correctly or no rotation
+    makes a bad page readable. Only the rotation flag changes; the
+    page content is untouched."""
+    groups: dict = {}
+    for index, page in enumerate(pages):
+        share = _readable_share(page)
+        if share is None or share >= 0.5:
+            continue
+        directions = [tuple(round(v) for v in _char_direction(char))
+                      for char in page.chars]
+        dominant = max(set(directions), key=directions.count)
+        # Pages turned the same way need the same correction, so a
+        # long rotated report is tested once, not once per page.
+        groups.setdefault((page.rotation or 0, dominant),
+                          []).append(index)
+    if not groups:
+        return None
+    try:
+        import pymupdf  # lazy: only needed for rotated pages
+    except ImportError:
+        return None
+
+    def with_rotations(rotations: dict) -> bytes:
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        try:
+            for index, rotation in rotations.items():
+                doc[index].set_rotation(rotation)
+            return doc.tobytes()
+        finally:
+            doc.close()
+
+    chosen: dict = {}
+    try:
+        for (current, _), indices in groups.items():
+            first = indices[0]
+            for candidate in (0, 90, 180, 270):
+                if candidate == current % 360:
+                    continue
+                trial = with_rotations({first: candidate})
+                with open_pdf(trial) as trial_pdf:
+                    share = _readable_share(trial_pdf.pages[first])
+                if share is not None and share >= 0.5:
+                    chosen.update({index: candidate
+                                   for index in indices})
+                    break
+        if not chosen:
+            return None
+        return with_rotations(chosen)
+    except Exception:
+        # A rewrite failure must not lose a document that extracted
+        # before, however scrambled the rotated pages were.
+        return None
+
+
 def extract_pages(pdf_bytes: bytes, max_pages: int) -> list[PageResult]:
     """Extract tables + text from a PDF.
 
@@ -658,61 +760,72 @@ def extract_pages(pdf_bytes: bytes, max_pages: int) -> list[PageResult]:
                 f"{max_pages}-page limit per file."
             )
 
-        results: list[PageResult] = []
-        total_text_chars = 0
-        for i, page in enumerate(pdf.pages, start=1):
-            text = page.extract_text() or ""
-            total_text_chars += len(text.strip())
+        # Turn sideways or upside-down pages upright before reading
+        # them; see _derotated_bytes. None means no page needed it.
+        derotated = _derotated_bytes(pdf_bytes, pdf.pages)
+        if derotated is not None:
+            with open_pdf(derotated) as turned:
+                return _extract_open_pdf(turned)
+        return _extract_open_pdf(pdf)
 
-            ruled = []
-            for candidate in page.find_tables() or []:
-                cleaned = _clean_table(candidate.extract())
-                if cleaned:
-                    ruled.append((candidate.bbox, cleaned))
-            if ruled and text.strip():
-                # A borderless table can share the page with a ruled
-                # one. Checking only when no ruled table exists used
-                # to drop it silently, so look in the regions outside
-                # the ruled tables too and merge in reading order.
-                merged = [(bbox[1], bbox[0], rows)
-                          for bbox, rows in ruled]
-                merged += _borderless_beside_ruled(
-                    page, [bbox for bbox, _ in ruled])
-                # Reading order: top to bottom, then left to right.
-                # Tables at the same height have tops within a row of
-                # each other (a ruled grid starts above its first
-                # text line), so near-equal tops group together and
-                # the left table of a side-by-side pair comes first.
-                merged.sort(key=lambda item: item[0])
-                ordered = []
-                group = []
-                for item in merged:
-                    if group and item[0] - group[0][0] > 12:
-                        ordered += sorted(group, key=lambda i: i[1])
-                        group = []
-                    group.append(item)
-                ordered += sorted(group, key=lambda i: i[1])
-                tables = [rows for _, _, rows in ordered]
-            elif ruled:
-                tables = [rows for _, rows in ruled]
-            elif text.strip():
-                # No ruling lines on this page: try the text-position
-                # strategy so borderless tables still extract. The
-                # shape gate inside keeps prose pages as text lines.
-                tables = _text_strategy_tables(page)
-            else:
-                tables = []
 
-            text_lines = [ln for ln in (text.splitlines()) if ln.strip()]
-            results.append(PageResult(page_number=i, tables=tables, text_lines=text_lines))
+def _extract_open_pdf(pdf) -> list[PageResult]:
+    """Tables + text for every page of an opened PDF."""
+    results: list[PageResult] = []
+    total_text_chars = 0
+    for i, page in enumerate(pdf.pages, start=1):
+        text = page.extract_text() or ""
+        total_text_chars += len(text.strip())
 
-        has_any_table = any(p.tables for p in results)
-        if total_text_chars == 0 and not has_any_table:
-            raise ScannedPDFError(
-                "This looks like a scanned or image-only PDF (no extractable text). "
-                "OCR support is coming soon, please upload a text-based PDF for now."
-            )
-        return results
+        ruled = []
+        for candidate in page.find_tables() or []:
+            cleaned = _clean_table(candidate.extract())
+            if cleaned:
+                ruled.append((candidate.bbox, cleaned))
+        if ruled and text.strip():
+            # A borderless table can share the page with a ruled
+            # one. Checking only when no ruled table exists used
+            # to drop it silently, so look in the regions outside
+            # the ruled tables too and merge in reading order.
+            merged = [(bbox[1], bbox[0], rows)
+                      for bbox, rows in ruled]
+            merged += _borderless_beside_ruled(
+                page, [bbox for bbox, _ in ruled])
+            # Reading order: top to bottom, then left to right.
+            # Tables at the same height have tops within a row of
+            # each other (a ruled grid starts above its first
+            # text line), so near-equal tops group together and
+            # the left table of a side-by-side pair comes first.
+            merged.sort(key=lambda item: item[0])
+            ordered = []
+            group = []
+            for item in merged:
+                if group and item[0] - group[0][0] > 12:
+                    ordered += sorted(group, key=lambda i: i[1])
+                    group = []
+                group.append(item)
+            ordered += sorted(group, key=lambda i: i[1])
+            tables = [rows for _, _, rows in ordered]
+        elif ruled:
+            tables = [rows for _, rows in ruled]
+        elif text.strip():
+            # No ruling lines on this page: try the text-position
+            # strategy so borderless tables still extract. The
+            # shape gate inside keeps prose pages as text lines.
+            tables = _text_strategy_tables(page)
+        else:
+            tables = []
+
+        text_lines = [ln for ln in (text.splitlines()) if ln.strip()]
+        results.append(PageResult(page_number=i, tables=tables, text_lines=text_lines))
+
+    has_any_table = any(p.tables for p in results)
+    if total_text_chars == 0 and not has_any_table:
+        raise ScannedPDFError(
+            "This looks like a scanned or image-only PDF (no extractable text). "
+            "OCR support is coming soon, please upload a text-based PDF for now."
+        )
+    return results
 
 
 def _write_xlsx_cell(ws, row: int, column: int, value, typed: bool = True):

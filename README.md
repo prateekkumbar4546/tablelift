@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 116/116 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 120/120 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -154,6 +154,13 @@ text, one line per row, so nothing is silently dropped.
   the prose band is left as text, instead of the table being lost
   or the prose arriving as fake rows. See the benchmark notes
   below.
+- **Rotated pages:** a page whose text runs sideways or upside
+  down, a landscape table page inside a portrait report, a page
+  turned by a rotation tool, or a table drawn rotated with no
+  rotation flag, is turned upright before extraction instead of
+  coming back as fragments and reversed strings. Pages that
+  already read correctly are left untouched. See the benchmark
+  notes below.
 - **Honest failure:** scanned, corrupt, oversized, and over-page-limit
   PDFs get specific errors, never a silently empty workbook.
 - **Optional AI extraction** for scanned PDFs via any OpenAI-compatible
@@ -257,6 +264,26 @@ against a table can still merge into it or hide it, and an embedded
 table needs at least three rows to be kept this way. These slices
 are synthetic with fictional data; they locate failure modes and do
 not estimate accuracy on real documents.
+
+A rotated-pages slice (`benchmarks/rotated_pages.py`, 8 synthetic
+documents with ruled and borderless tables on pages rotated 90,
+180, and 270 degrees, a normal page followed by a rotated one, and
+a table drawn rotated with no rotation flag, plus guards for a
+normal page, a landscape page, and a rotation flag that compensates
+for sideways-drawn content) measured a silent scramble. Both
+extraction strategies read coordinates as if text ran left to
+right, so a rotated page returned a table of fragments and
+reversed strings: mean cell F1 0.2891 and 1 of 9 tables exact, the
+one exact table being the normal page of the mixed document. A
+page whose characters mostly do not run left to right is now
+turned to the rotation that makes them readable before extraction,
+and only the rotation flag changes, never the page content. After
+the fix, all 8 documents extract clean: mean cell F1 1.0000, 9 of
+9 tables exact, and every guard unchanged. Known limits of the
+fix: the decision is per page by majority, so a page mixing an
+upright table with a rotated one follows the majority, and a
+rotated scanned page still has no text to judge by and routes to
+the vision path as before.
 
 ## Web service
 
@@ -372,10 +399,11 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 116 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 120 checks: health, convert xlsx/csv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked and
                                           # side-by-side layouts + prose guards,
+                                          # rotated pages,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
                                           # landing page, billing 503 without keys, MCP tool,
                                           # AI extraction path (mocked vision model),
