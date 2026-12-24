@@ -334,7 +334,13 @@ def _boundaries_cut_through_text(words: list, table) -> bool:
 
 
 def _text_strategy_tables(page) -> list:
-    """Borderless-table fallback for a page with no ruled tables."""
+    """Borderless tables on a page (or cropped band) via word position."""
+    return [table for _, table in _text_strategy_candidates(page)]
+
+
+def _text_strategy_candidates(page) -> list:
+    """(bbox, cleaned rows) for each borderless candidate that passes
+    the shape and geometry gates."""
     candidates = page.find_tables(table_settings=_TEXT_TABLE_SETTINGS) or []
     if not candidates:
         return []
@@ -344,8 +350,41 @@ def _text_strategy_tables(page) -> list:
         cleaned = _clean_table(candidate.extract())
         if (cleaned and _looks_like_table(cleaned)
                 and not _boundaries_cut_through_text(words, candidate)):
-            tables.append(cleaned)
+            tables.append((candidate.bbox, cleaned))
     return tables
+
+
+def _borderless_beside_ruled(page, ruled_bboxes: list) -> list:
+    """Borderless tables sharing a page with ruled tables.
+
+    Running the text strategy on the whole page would sweep the ruled
+    table into the same inferred grid, so the page is split into the
+    horizontal bands above, between, and below the ruled tables and
+    each band is checked on its own. A borderless table beside a ruled
+    one at the same height is still missed; stacked tables, the common
+    report layout, are recovered. Returns (top, rows) pairs so the
+    caller can merge everything back into reading order. The same
+    gates as the no-ruled-table fallback apply per band, so prose
+    next to a ruled table stays prose.
+    """
+    bands = []
+    cursor = 0.0
+    for _, top, _, bottom in sorted(ruled_bboxes, key=lambda b: b[1]):
+        if top - cursor >= 24:  # room for at least two text rows
+            bands.append((cursor, top))
+        cursor = max(cursor, bottom)
+    if page.height - cursor >= 24:
+        bands.append((cursor, page.height))
+
+    found = []
+    for band_top, band_bottom in bands:
+        # Keep the crop clear of the ruling lines at the band edges.
+        crop = page.crop((0, band_top + 2, page.width, band_bottom - 2))
+        if not crop.extract_words():
+            continue
+        for bbox, rows in _text_strategy_candidates(crop):
+            found.append((bbox[1], rows))
+    return found
 
 
 def _is_password_error(exc: BaseException) -> bool:
@@ -422,16 +461,29 @@ def extract_pages(pdf_bytes: bytes, max_pages: int) -> list[PageResult]:
             text = page.extract_text() or ""
             total_text_chars += len(text.strip())
 
-            tables = []
-            for raw in page.extract_tables() or []:
-                cleaned = _clean_table(raw)
+            ruled = []
+            for candidate in page.find_tables() or []:
+                cleaned = _clean_table(candidate.extract())
                 if cleaned:
-                    tables.append(cleaned)
-            if not tables and text.strip():
+                    ruled.append((candidate.bbox, cleaned))
+            if ruled and text.strip():
+                # A borderless table can share the page with a ruled
+                # one. Checking only when no ruled table exists used
+                # to drop it silently, so look in the bands outside
+                # the ruled tables too and merge in reading order.
+                merged = [(bbox[1], rows) for bbox, rows in ruled]
+                merged += _borderless_beside_ruled(
+                    page, [bbox for bbox, _ in ruled])
+                tables = [rows for _, rows in sorted(merged)]
+            elif ruled:
+                tables = [rows for _, rows in ruled]
+            elif text.strip():
                 # No ruling lines on this page: try the text-position
                 # strategy so borderless tables still extract. The
                 # shape gate inside keeps prose pages as text lines.
                 tables = _text_strategy_tables(page)
+            else:
+                tables = []
 
             text_lines = [ln for ln in (text.splitlines()) if ln.strip()]
             results.append(PageResult(page_number=i, tables=tables, text_lines=text_lines))

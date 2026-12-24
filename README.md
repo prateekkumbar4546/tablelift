@@ -136,8 +136,13 @@ text, one line per row, so nothing is silently dropped.
   a shape check and a geometry check so prose pages, including
   number-heavy prose, stay plain text instead of being sliced into
   fake columns: a candidate whose inferred column boundaries cut
-  through words on most lines is running text, not a table. See the
-  benchmark notes below.
+  through words on most lines is running text, not a table. A
+  borderless table stacked above or below a ruled table on the same
+  page is extracted too: the bands outside the ruled tables are
+  checked with the same gates and merged back in reading order,
+  instead of the borderless table being silently dropped. A
+  borderless table beside a ruled one at the same height is still
+  missed. See the benchmark notes below.
 - **Honest failure:** scanned, corrupt, oversized, and over-page-limit
   PDFs get specific errors, never a silently empty workbook.
 - **Optional AI extraction** for scanned PDFs via any OpenAI-compatible
@@ -176,6 +181,18 @@ tier moved: clean, currency, merged, wrapped, and PII stayed at
 they route to the optional vision path instead of returning invented
 cells. The remaining borderless misses are split or merged cells in
 wide text columns; check extracted cells before trusting totals.
+
+A separate synthetic stress slice (8 documents per tier, fictional
+data, same cell F1) found a worse failure the 64 above cannot see:
+on a page mixing one ruled table with one borderless table, the
+fallback never ran, so the borderless table was lost with no marker
+in the output (mean F1 0.7725, one of two tables returned on all 8
+documents). The band check described above fixes the stacked layout:
+both tables now return on all 8 mixed documents at mean F1 0.9881,
+and re-running the 64-document set after the change gives the same
+micro F1 0.9529 with the same 2,872 correct cells, so no tier there
+moved. Synthetic slices locate failure modes; they do not estimate
+accuracy on real documents.
 
 ## Web service
 

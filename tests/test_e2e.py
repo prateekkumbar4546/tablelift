@@ -383,6 +383,7 @@ from reportlab.lib.styles import getSampleStyleSheet as _styles  # noqa: E402
 from reportlab.platypus import (  # noqa: E402
     PageBreak as _PageBreak,
     Paragraph as _Paragraph,
+    Spacer as _Spacer,
     SimpleDocTemplate as _Doc,
     Table as _Table,
     TableStyle as _TableStyle,
@@ -472,6 +473,41 @@ _mixed = _make_pdf([_ruled, _PageBreak(), _Table(_rows)])
 _pages = extract_pages(_mixed, max_pages=10)
 check("ruled page then borderless page both extract",
       [p.tables for p in _pages] == [[_rows], [_rows]])
+
+# A ruled table and a borderless table on the SAME page: the fallback
+# used to run only when no ruled table was found, so the borderless
+# table was silently dropped and the output looked complete.
+_region_rows = [
+    ["Region", "Units", "Revenue"],
+    ["North", "120", "$4,200.00"],
+    ["South", "85", "$2,975.00"],
+    ["East", "210", "$7,350.00"],
+    ["West", "64", "$2,240.00"],
+]
+for _label, _elements, _expected in [
+    ("ruled then borderless on one page both extract",
+     [_Table(_rows, style=_TableStyle(
+         [("GRID", (0, 0), (-1, -1), 0.5, _colors.grey)])),
+      _Spacer(1, 22), _Table(_region_rows)],
+     [_rows, _region_rows]),
+    ("borderless then ruled on one page both extract",
+     [_Table(_region_rows), _Spacer(1, 22),
+      _Table(_rows, style=_TableStyle(
+          [("GRID", (0, 0), (-1, -1), 0.5, _colors.grey)]))],
+     [_region_rows, _rows]),
+]:
+    _pages = extract_pages(_make_pdf(_elements), max_pages=10)
+    check(_label, _pages[0].tables == _expected, str(_pages[0].tables))
+
+# Prose next to a ruled table must not become a second fake table.
+_pages = extract_pages(_make_pdf([
+    _Table(_rows, style=_TableStyle(
+        [("GRID", (0, 0), (-1, -1), 0.5, _colors.grey)])),
+    _Spacer(1, 22),
+    _Paragraph(_numeric_prose_text, _sheet["BodyText"]),
+]), max_pages=10)
+check("prose below a ruled table is not a fake second table",
+      _pages[0].tables == [_rows], str(_pages[0].tables))
 
 _list = _make_pdf([_Paragraph(x, _sheet["BodyText"])
                    for x in ["Apples", "Bananas", "Cherries", "Dates"]])
