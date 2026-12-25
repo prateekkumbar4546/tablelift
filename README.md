@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 126/126 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 131/131 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -152,8 +152,13 @@ text, one line per row, so nothing is silently dropped.
   same way: when reading the page whole fails the gates or slices
   through words on more than one line, the table band is kept and
   the prose band is left as text, instead of the table being lost
-  or the prose arriving as fake rows. See the benchmark notes
-  below.
+  or the prose arriving as fake rows. A borderless table beside a
+  column of prose, the two-column report page, is extracted the
+  same way: the table side of a wide empty gutter is kept on its
+  own instead of the prose merging in as a column of sentence
+  fragments or the table being lost, while a single table whose
+  description column sits across a wide gap from its numeric
+  columns stays one table. See the benchmark notes below.
 - **Rotated pages:** a page whose text runs sideways or upside
   down, a landscape table page inside a portrait report, a page
   turned by a rotation tool, or a table drawn rotated with no
@@ -319,6 +324,33 @@ cell preserved. These slices are synthetic with fictional data;
 they locate failure modes and do not estimate accuracy on real
 documents.
 
+A prose-beside-table slice (`benchmarks/prose_beside_table.py`, 8
+synthetic documents with a borderless table in one column and
+ordinary or number-heavy prose in the other, plus guards for a
+single table with long descriptions across a wide gap, two prose
+columns, two borderless tables side by side, and a lone table)
+measured the two-column layout the checks above still missed. Read
+as one page, the prose merged in as a column of sentence fragments
+beside the real cells, or the page failed the gates and the table
+was lost: mean cell F1 0.5617 and 0 of 8 tables exact. The table
+side of the gutter is now kept on its own under the same strict
+gates as the embedded band, and it also wins over a clean
+whole-page reading that spans the gutter when the other side reads
+as wrapped prose, which is the merge no boundary cut reveals:
+after the fix, all 8 documents return their table clean, mean
+cell F1 1.0000, 8 of 8 tables exact, every guard unchanged, and
+re-running the slices above still gives mean cell F1 1.0000 on
+each. Known limits of the fix: the columns need an empty gutter
+of at least 48 points between them and the table needs at least
+three rows to be kept this way, a prose column whose lines mostly
+start with a capital letter can still merge into the table when
+the whole-page reading is otherwise clean, and a single table
+whose description column is lowercase multi-word phrases across a
+wide gap from its numeric columns can lose that column from the
+table, though its text stays in the page text. These slices are
+synthetic with fictional data; they locate failure modes and do
+not estimate accuracy on real documents.
+
 ## Web service
 
 ```bash
@@ -433,10 +465,11 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 120 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 131 checks: health, convert xlsx/csv/json,
                                           # typed XLSX cells + formula guard,
-                                          # borderless tables, stacked and
-                                          # side-by-side layouts + prose guards,
+                                          # borderless tables, stacked,
+                                          # side-by-side and prose-beside
+                                          # layouts + prose guards,
                                           # rotated pages,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
                                           # landing page, billing 503 without keys, MCP tool,

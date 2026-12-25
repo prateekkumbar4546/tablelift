@@ -618,6 +618,41 @@ check("prose paragraphs alone are not sliced into a fake table",
       _pages[0].tables == [] and len(_pages[0].text_lines) > 1,
       str(_pages[0].tables))
 
+# A borderless table beside a column of prose, the two-column report
+# page, used to merge the prose in as a column of sentence fragments
+# or lose the table entirely. The table side of the gutter is now
+# kept on its own, while a single table whose description column
+# sits across a wide gap from its numeric columns stays one table
+# and two prose columns stay prose.
+for _label, _left, _right, _expected in [
+    ("borderless table left, prose right, extracts clean",
+     _Table(_rows, colWidths=_item_widths),
+     _Paragraph(_prose_text, _sheet["BodyText"]), [_rows]),
+    ("prose left, borderless table right, extracts clean",
+     _Paragraph(_prose_text, _sheet["BodyText"]),
+     _Table(_rows, colWidths=_item_widths), [_rows]),
+    ("number-heavy prose left, borderless table right",
+     _Paragraph(_numeric_prose_text, _sheet["BodyText"]),
+     _Table(_rows, colWidths=_item_widths), [_rows]),
+    ("two prose columns are not sliced into a fake table",
+     _Paragraph(_prose_text, _sheet["BodyText"]),
+     _Paragraph(_numeric_prose_text, _sheet["BodyText"]), []),
+]:
+    _pages = extract_pages(_side_by_side(_left, _right), max_pages=10)
+    check(_label, _pages[0].tables == _expected, str(_pages[0].tables))
+
+_described_rows = [
+    ["Description", "Qty", "Total"],
+    ["Widget A deluxe edition", "10", "$45.00"],
+    ["Widget B standard pack", "3", "$38.97"],
+    ["Service fee monthly plan", "1", "$25.00"],
+    ["Gadget with extra cable", "7", "$70.00"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_described_rows, colWidths=[300, 60, 80])]), max_pages=10)
+check("single table with long descriptions stays one table",
+      _pages[0].tables == [_described_rows], str(_pages[0].tables))
+
 # A rotated page used to come back as a table of fragments and
 # reversed strings, with no marker that anything was wrong. Pages
 # whose text does not run left to right are turned upright first,

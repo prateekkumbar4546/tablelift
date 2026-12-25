@@ -433,6 +433,34 @@ def _band_split(page, words, ratio=_BAND_GAP_RATIO,
             page.crop((x0, split, x1, bottom)))
 
 
+def _prose_column(words: list) -> bool:
+    """True when a block of lines reads as wrapped running text.
+
+    A description column and a prose column look alike to the shape
+    gate: multi-word cells in a regular grid. Wrapped prose gives
+    itself away at the line starts, though: most lines continue a
+    sentence, so they start with a lowercase word, while each
+    description is its own phrase and starts afresh. Only used to
+    tell a prose column beside a table from the description column
+    of one wide table, never to reject a table on its own.
+    """
+    lines: list = []  # first word of each line, plus its word count
+    for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
+        if not word.get("upright", True):
+            continue
+        if lines and abs(word["top"] - lines[-1][0]) <= 2:
+            lines[-1][2] += 1
+        else:
+            lines.append([word["top"], word["text"], 1])
+    if len(lines) < 3:
+        return False
+    if sum(line[2] for line in lines) < 3 * len(lines):
+        return False
+    lowercase = sum(1 for _, first, _ in lines
+                    if first[:1].islower())
+    return lowercase * 2 > len(lines)
+
+
 def _text_strategy_candidates(page, strict: bool = False) -> list:
     """(bbox, cleaned rows) for each borderless candidate that passes
     the shape and geometry gates. Strict mode, used for the bands of
@@ -470,12 +498,40 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
             embedded = [candidate for side in sides
                         for candidate in side
                         if len(candidate[1]) >= 3]
+    beside = []
+    beside_prose = False
+    split_x = None
     split = _gutter_split(page, words)
     if split is not None:
         sides = [_text_strategy_candidates(crop, strict=strict)
                  for crop in split]
         if all(sides):
             return [candidate for side in sides for candidate in side]
+        # A borderless table beside a column of prose, the usual
+        # two-column report page, splits into a table side and a
+        # prose side. Requiring both sides to be tables loses the
+        # table or merges the prose in as a column of sentence
+        # fragments, so the table side is kept as a fallback under
+        # the same rules as the embedded band above: strict gates,
+        # at least three rows, and used only when reading the page
+        # whole fails the gates or slices through words. It also
+        # wins over a clean whole-page reading when that reading
+        # spans the gutter and the other side is wrapped prose,
+        # which is the merge no boundary cut reveals. A single wide
+        # table whose description column sits across a wide gap
+        # from its numeric columns keeps the whole reading, because
+        # descriptions do not read as wrapped prose.
+        split_x = split[0].bbox[2]
+        for index in (0, 1):
+            if not sides[index] or sides[1 - index]:
+                continue
+            strict_side = sides[index] if strict else \
+                _text_strategy_candidates(split[index], strict=True)
+            beside = [candidate for candidate in strict_side
+                      if len(candidate[1]) >= 3]
+            if beside:
+                beside_prose = _prose_column(
+                    split[1 - index].extract_words())
     candidates = page.find_tables(table_settings=_TEXT_TABLE_SETTINGS) or []
     tables = []
     contaminated = False
@@ -496,9 +552,14 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
         if cut_lines >= 2:
             contaminated = True
     if tables and not contaminated:
+        if beside and beside_prose and any(
+                bbox[0] < split_x < bbox[2] for bbox, _ in tables):
+            return beside
         return tables
     if embedded:
         return embedded
+    if beside:
+        return beside
     return tables
 
 
