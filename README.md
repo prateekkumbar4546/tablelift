@@ -465,14 +465,14 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 131 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 136 checks: health, convert xlsx/csv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked,
                                           # side-by-side and prose-beside
                                           # layouts + prose guards,
                                           # rotated pages,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
-                                          # landing page, billing 503 without keys, MCP tool,
+                                          # landing page, billing 503 without keys, Pro waitlist join/dedup/validation, MCP tool,
                                           # AI extraction path (mocked vision model),
                                           # signed account tokens, production surface
 ```

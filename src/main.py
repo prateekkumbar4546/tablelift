@@ -8,6 +8,7 @@ Endpoints:
     GET  /                                landing page (informational pricing; Stripe buttons live HERE, never in ChatGPT)
     POST /convert                         multipart PDF upload -> xlsx/csv/json download
     POST /billing/checkout                create a Stripe Checkout Session for Pro
+    POST /waitlist                        join the Pro launch waitlist (pre-billing demand capture)
     POST /billing/webhook                 Stripe webhook (provisions / revokes Pro)
     GET  /billing/status?email=           account tier + quota (for the site)
     GET  /.well-known/openai-apps-challenge  domain verification for the plugin's MCP URL
@@ -25,7 +26,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, 
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from . import accounts, ai_extractor, analytics, auth, stripe_billing
+from . import accounts, ai_extractor, analytics, auth, stripe_billing, waitlist
 from .accounts import AIQuotaError, QuotaExceededError
 from .ai_extractor import AIDisabledError, AIExtractionError, convert_pdf_ai
 from .converter import (
@@ -303,6 +304,25 @@ async def billing_checkout(request: Request):
         raise HTTPException(status_code=502, detail=f"Could not start checkout: {exc}")
     analytics.track("checkout_started", email)
     return {"url": url}
+
+
+@app.post("/waitlist")
+async def join_waitlist(request: Request):
+    """Capture Pro demand while billing is not configured yet.
+
+    Stores the email only; no message is sent. Launch notification is a
+    deliberate operator action, never an automatic signup side effect.
+    """
+    body = await request.json()
+    email = (body.get("email") or "").strip()
+    source = (body.get("source") or "landing").strip()
+    try:
+        result = waitlist.join(email, source=source)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not result["already"]:
+        analytics.track("waitlist_joined", email, source=source[:40])
+    return result
 
 
 @app.post("/billing/webhook")

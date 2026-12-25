@@ -27,6 +27,9 @@ os.environ["DATA_DIR"] = os.path.join(os.path.dirname(__file__), "test_data")
 _test_accounts = os.path.join(os.path.dirname(__file__), "test_data", "accounts.json")
 if os.path.exists(_test_accounts):
     os.remove(_test_accounts)
+_test_waitlist = os.path.join(os.path.dirname(__file__), "test_data", "waitlist.json")
+if os.path.exists(_test_waitlist):
+    os.remove(_test_waitlist)
 
 from src.cli import main as cli  # noqa: E402
 from src.main import app  # noqa: E402
@@ -108,6 +111,17 @@ check("landing has checkout button", "upgradeBtn" in r.text)
 print("== billing without keys -> 503 ==")
 r = client.post("/billing/checkout", json={"email": EMAIL})
 check("checkout 503 unconfigured", r.status_code == 503)
+
+print("== pro waitlist ==")
+r = client.post("/waitlist", json={"email": "Wait@Example.com", "source": "pricing"})
+check("waitlist join", r.status_code == 200 and r.json() == {"joined": True, "already": False, "position": 1}, r.text)
+r = client.post("/waitlist", json={"email": "wait@example.com"})
+check("waitlist dedup case-insensitive", r.json() == {"joined": True, "already": True, "position": 1}, r.text)
+r = client.post("/waitlist", json={"email": "not-an-email"})
+check("waitlist rejects invalid email", r.status_code == 400, f"status={r.status_code}")
+r = client.post("/waitlist", json={"email": "second@example.com"})
+check("waitlist second position", r.json().get("position") == 2, r.text)
+check("landing offers waitlist fallback", "waitlistNote" in client.get("/").text)
 
 print("== MCP tool ==")
 with open(f"{FIX}/invoice.pdf", "rb") as fh:

@@ -127,6 +127,7 @@
         </ul>
         <button class="btn" id="upgradeBtn">Upgrade to Pro</button>
         <p class="note">Secure checkout via Stripe. Cancel anytime.</p>
+        <p class="note" id="waitlistNote"></p>
       </div>
     </div>
   </section>
@@ -192,9 +193,22 @@ document.getElementById('upgradeBtn').addEventListener('click', async () => {
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ email })
   });
-  const data = await res.json();
-  if (data.url) { window.location = data.url; }
-  else { alert('Checkout unavailable: ' + (data.detail || 'billing not configured yet')); }
+  const data = await res.json().catch(() => ({}));
+  if (data.url) { window.location = data.url; return; }
+  if (res.status === 503) {
+    // Billing not live yet: capture the demand instead of a dead end.
+    const w = await fetch('/waitlist', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ email, source: 'pricing' })
+    });
+    const wd = await w.json().catch(() => ({}));
+    document.getElementById('waitlistNote').textContent = w.ok
+      ? (wd.already ? 'You are already on the Pro launch list. We will email you when checkout opens.'
+                    : 'Pro checkout is not open yet. You are on the launch list; we will email you when it opens.')
+      : 'Checkout unavailable: ' + (data.detail || 'billing not configured yet');
+    return;
+  }
+  alert('Checkout unavailable: ' + (data.detail || 'billing not configured yet'));
 });
 </script>
 </body>
