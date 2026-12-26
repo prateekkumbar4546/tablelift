@@ -433,6 +433,93 @@ def _band_split(page, words, ratio=_BAND_GAP_RATIO,
             page.crop((x0, split, x1, bottom)))
 
 
+# A long cell that wraps onto a second line inside a borderless
+# table arrives as two rows, because the text strategy reads each
+# visual line as a row: with top-aligned cells the continuation
+# line is a row holding only that column, with bottom-aligned
+# cells the first line is, and with middle-aligned cells the
+# quantity and total sit on a line of their own between the two
+# halves. A ruled table never splits this way, because the grid
+# says where the row ends. The halves are put back together only
+# when the geometry of the rows and the case of the text agree:
+# a lone-cell row whose text starts lowercase, under a data row
+# whose cell in that column is already a multi-word phrase, is a
+# continuation of that cell; lone-cell rows holding a multi-word
+# phrase above a data row whose cell in that column starts
+# lowercase are its first lines; and the same phrase above a row
+# with that column empty and a lowercase lone-cell row below it
+# is the middle-aligned sandwich. Section header rows, which are
+# short and capitalised, captions above the header, and sparse
+# rows with two or more filled cells are untouched. A wrapped
+# cell whose continuation starts with a capital or a digit, and
+# two cells wrapping in the same row, still arrive split, with
+# every word preserved.
+def _lone_column(row: list):
+    """Index of the only filled cell in a row, or None."""
+    filled = [index for index, cell in enumerate(row) if cell]
+    return filled[0] if len(filled) == 1 else None
+
+
+def _merge_wrapped_rows(rows: list) -> list:
+    """Rejoin wrapped-cell lines split into lone-cell rows."""
+    rows = [list(row) for row in rows]
+    merged: list = []
+    index = 0
+    while index < len(rows):
+        row = rows[index]
+        column = _lone_column(row)
+        if column is None:
+            merged.append(row)
+            index += 1
+            continue
+        text = row[column]
+        # Continuation line under its data row (top alignment).
+        # The header row never absorbs one: a lone row under the
+        # header is data, however it is capitalised.
+        if (text[:1].islower() and len(merged) >= 2
+                and sum(1 for cell in merged[-1] if cell) >= 2
+                and len(merged[-1][column].split()) >= 3):
+            merged[-1][column] += " " + text
+            index += 1
+            continue
+        # First lines above their data row (bottom alignment), or
+        # above the empty column of a middle-aligned row whose
+        # continuation line sits below it. A caption above the
+        # header is at index 0 and never qualifies.
+        end = index
+        while end < len(rows) and _lone_column(rows[end]) == column:
+            end += 1
+        phrase = [rows[k][column] for k in range(index, end)]
+        if index >= 1 and sum(len(part.split()) for part in phrase) >= 3:
+            following = rows[end] if end < len(rows) else None
+            if (following is not None
+                    and sum(1 for cell in following if cell) >= 2
+                    and following[column][:1].islower()):
+                following[column] = " ".join(
+                    phrase + [following[column]])
+                index = end
+                continue
+            if (following is not None
+                    and sum(1 for cell in following if cell) >= 2
+                    and not following[column]
+                    and end + 1 < len(rows)
+                    and _lone_column(rows[end + 1]) == column
+                    and rows[end + 1][column][:1].islower()):
+                tail = end + 1
+                while (tail < len(rows)
+                       and _lone_column(rows[tail]) == column):
+                    tail += 1
+                following[column] = " ".join(
+                    phrase + [rows[k][column]
+                              for k in range(end + 1, tail)])
+                merged.append(following)
+                index = tail
+                continue
+        merged.append(row)
+        index += 1
+    return merged
+
+
 def _prose_column(words: list) -> bool:
     """True when a block of lines reads as wrapped running text.
 
@@ -536,7 +623,7 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
     tables = []
     contaminated = False
     for candidate in candidates:
-        cleaned = _clean_table(candidate.extract())
+        cleaned = _merge_wrapped_rows(_clean_table(candidate.extract()))
         if not (cleaned and _looks_like_table(cleaned)):
             continue
         cut_lines, total_lines = _cut_line_count(words, candidate)

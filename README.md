@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 131/131 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 140/140 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -158,7 +158,12 @@ text, one line per row, so nothing is silently dropped.
   own instead of the prose merging in as a column of sentence
   fragments or the table being lost, while a single table whose
   description column sits across a wide gap from its numeric
-  columns stays one table. See the benchmark notes below.
+  columns stays one table. A long cell that wraps onto a second
+  line inside a borderless table is rejoined into one cell,
+  whether the row is top, bottom, or middle aligned, instead of
+  arriving as two rows with half the description on each, while
+  section header rows stay rows of their own. See the benchmark
+  notes below.
 - **Rotated pages:** a page whose text runs sideways or upside
   down, a landscape table page inside a portrait report, a page
   turned by a rotation tool, or a table drawn rotated with no
@@ -351,6 +356,30 @@ table, though its text stays in the page text. These slices are
 synthetic with fictional data; they locate failure modes and do
 not estimate accuracy on real documents.
 
+A wrapped-cells slice (`benchmarks/wrapped_cells.py`, 8 synthetic
+documents with a description cell wrapping onto a second or third
+line inside a borderless table, in the first or a middle column,
+top, bottom, and middle aligned, plus guards for section header
+rows, a caption, sparse empty cells, long unwrapped descriptions,
+a ruled wrapped table, and a prose page) measured the row split
+the checks above still missed. With no grid to say where the row
+ends, each visual line arrived as its own row, half the
+description on a row of its own, and a middle-aligned row lost
+the table entirely: mean cell F1 0.7606 and 0 of 8 tables exact.
+Lone-cell rows are now rejoined to the data row they belong to
+when the row shape and the case of the text agree that one is a
+continuation of the other, so section headers and captions stay
+where they are: after the fix, all 8 documents return their table
+clean, mean cell F1 1.0000, 8 of 8 tables exact, every guard
+unchanged, and re-running the slices above still gives mean cell
+F1 1.0000 on each. Known limits of the fix: a wrapped cell whose
+continuation line starts with a capital letter or a digit, and
+two cells wrapping in the same row, still arrive split with every
+word preserved, and a wrapped cell in the final column can still
+be cut short by the inferred column boundary. These slices are
+synthetic with fictional data; they locate failure modes and do
+not estimate accuracy on real documents.
+
 ## Web service
 
 ```bash
@@ -465,11 +494,11 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 136 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 140 checks: health, convert xlsx/csv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked,
-                                          # side-by-side and prose-beside
-                                          # layouts + prose guards,
+                                          # side-by-side, prose-beside and
+                                          # wrapped-cell layouts + guards,
                                           # rotated pages,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
                                           # landing page, billing 503 without keys, Pro waitlist join/dedup/validation, MCP tool,

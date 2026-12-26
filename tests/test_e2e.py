@@ -667,6 +667,45 @@ _pages = extract_pages(_make_pdf([
 check("single table with long descriptions stays one table",
       _pages[0].tables == [_described_rows], str(_pages[0].tables))
 
+# A description that wraps onto a second line inside a borderless
+# table used to arrive as two rows, one holding only half the
+# description, and a middle-aligned row could lose the table
+# entirely. The halves now rejoin, while section header rows,
+# short and capitalised, stay rows of their own.
+_wrapped_rows = [
+    ["Description", "Qty", "Total"],
+    ["Widget A deluxe edition with carrying case and spare "
+     "battery pack", "10", "$45.00"],
+    ["Widget B standard pack", "3", "$38.97"],
+    ["Service fee monthly plan with priority support included",
+     "1", "$25.00"],
+    ["Gadget", "7", "$70.00"],
+]
+for _valign in ("TOP", "BOTTOM", "MIDDLE"):
+    _cells = [[_Paragraph(cell, _sheet["BodyText"])
+               if col == 0 and len(cell.split()) >= 4 else cell
+               for col, cell in enumerate(row)]
+              for row in _wrapped_rows]
+    _pages = extract_pages(_make_pdf([_Table(
+        _cells, colWidths=[220, 50, 70],
+        style=_TableStyle([("VALIGN", (0, 0), (-1, -1), _valign)]))]),
+        max_pages=10)
+    check(f"wrapped description rejoins, {_valign.lower()} aligned",
+          _pages[0].tables == [_wrapped_rows], str(_pages[0].tables))
+
+_section_rows = [
+    ["Item", "Qty", "Total"],
+    ["Hardware", "", ""],
+    ["Widget A", "10", "$45.00"],
+    ["Services", "", ""],
+    ["Service fee", "1", "$25.00"],
+    ["Support", "2", "$50.00"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_section_rows, colWidths=[180, 50, 70])]), max_pages=10)
+check("section header rows stay rows",
+      _pages[0].tables == [_section_rows], str(_pages[0].tables))
+
 # A rotated page used to come back as a table of fragments and
 # reversed strings, with no marker that anything was wrong. Pages
 # whose text does not run left to right are turned upright first,
