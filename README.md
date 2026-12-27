@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 160/160 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 174/174 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -126,7 +126,9 @@ text, one line per row, so nothing is silently dropped.
   the same layout tab-delimited, so amounts containing commas need
   no quoting; cells holding a tab, quote, or newline are quoted.
 - **Typed Excel cells:** quantities, currency amounts (including
-  accounting negatives such as `($45.00)`), percentages, and unambiguous
+  accounting negatives such as `($45.00)` and code amounts such as
+  `USD 45.00`, `45.00 EUR`, and `Rs. 45.00`, with the code kept in
+  the display format), percentages, and unambiguous
   dates become real Excel values with display formats that match the
   source text. Ambiguous values stay text on purpose: codes with leading
   zeros, long identifier-like digit strings, and slash dates that could
@@ -191,6 +193,14 @@ text, one line per row, so nothing is silently dropped.
   are set at, hold no digits, and sit over data rows that
   mostly do, so a section header row and a group header with
   year labels keep their rows. See the benchmark notes below.
+- **Currency-code amounts:** an amount written as two tokens,
+  `USD 45.00` or `45.00 USD`, or with the symbol in a narrow
+  column of its own, stays one cell under its header instead of
+  splitting into a code column and an amount column, and a final
+  amount column wider than its header is rebuilt whole instead
+  of the table being rejected for the words past the inferred
+  edge. A currency column with its own header stays a column of
+  its own. See the benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -455,6 +465,38 @@ all-text data rows stay split with every word preserved.
 These slices are synthetic with fictional data; they locate
 failure modes and do not estimate accuracy on real documents.
 
+A currency-code amounts slice
+(`benchmarks/currency_code_amounts.py`, 9 synthetic documents
+with amounts written as `USD 45.00`, `45.00 USD`, and
+`Rs. 45.00`, negative and accounting forms, two money columns,
+booktabs rules, and the symbol in a narrow column of its own,
+borderless and ruled, plus guards for a currency column with
+its own header, plain symbol amounts, a ruled code table, and
+a prose page) measured the two-token amount the checks above
+still missed. Read by word position, the gap between code and
+amount reads as a column boundary, so the pair split under a
+half-empty header, and when the header was narrower than the
+amount the inferred table edge cut the amount word and the
+geometry gate rejected the whole table, or kept a cell clipped
+mid-number: mean cell F1 0.2941 and 0 of 9 tables exact, with
+five of the nine documents returning no table at all. Split
+code and amount columns are now rejoined when one header cell
+of the pair is empty and every data row is a currency amount,
+a clipped final currency column is rebuilt from the page
+words when at least two data lines carry a word past the edge
+and every rebuilt cell types as an amount, and code amounts
+type as numbers in the workbook with the code in the display
+format, so the column can be summed: after the fix, all 9
+documents return their tables clean, mean cell F1 1.0000, 9
+of 9 tables exact, every guard unchanged, and re-running the
+slices above still gives mean cell F1 1.0000 on each. Known
+limits of the fix: an unknown three-letter code and a
+lowercase code are not read as currency, a headerless table
+keeps a split code column, and a clipped final column that is
+not currency amounts keeps the old behaviour. These slices
+are synthetic with fictional data; they locate failure modes
+and do not estimate accuracy on real documents.
+
 ## Web service
 
 ```bash
@@ -591,7 +633,7 @@ allowance that is $0.009 of revenue per page.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 160 checks: health, convert xlsx/csv/tsv/json,
+.venv/bin/python tests/test_e2e.py        # 174 checks: health, convert xlsx/csv/tsv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked,
                                           # side-by-side, prose-beside and

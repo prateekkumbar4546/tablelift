@@ -74,7 +74,21 @@ def _clean_table(raw_table) -> list:
 # Integer part with optional thousands separators, optional fraction.
 # Also accepts a bare fraction such as ".5".
 _NUMBER_TOKEN = r"(?:\d[\d,]*(?:\.\d+)?|\.\d+)"
-_CURRENCY = r"[$€£¥]"
+_CURRENCY = r"[$€£¥₹]"
+# ISO 4217 codes for the currencies statements commonly print in
+# full, plus the rupee abbreviation. A code amount needs a space
+# between code and number, so a product code such as "USD123"
+# stays text, and an unknown three-letter token ("ABC 45") is
+# never read as money.
+_CURRENCY_CODES = (
+    "USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "CNY",
+    "HKD", "SGD", "INR", "KRW", "BRL", "MXN", "ZAR", "SEK", "NOK",
+    "DKK", "PLN", "CZK", "HUF", "ILS", "AED", "SAR", "QAR", "KWD",
+    "THB", "MYR", "IDR", "PHP", "VND", "TWD", "TRY", "RUB", "UAH",
+    "ARS", "CLP", "COP", "PEN", "NGN", "KES", "EGP", "PKR", "BDT",
+    "LKR", "NPR",
+)
+_CURRENCY_CODE = r"(?:%s|Rs\.)" % "|".join(_CURRENCY_CODES)
 
 
 def _valid_grouping(int_part: str) -> bool:
@@ -220,6 +234,61 @@ def _typed_cell(text: str):
             value = -value
         return value, _number_format(decimals, grouped,
                                      prefix=f'"{symbol}"')
+
+    # Currency-code amounts: "USD 1,234.56", "-USD 45.00",
+    # "USD -45.00", "45.00 USD", "Rs. 45.00", and the accounting
+    # forms "(USD 45.00)" and "(45.00 USD)". The code stays in
+    # the display format, so the typed value still shows which
+    # currency it is and a mixed column is visibly mixed.
+    match = re.fullmatch(
+        rf"\(\s*({_CURRENCY_CODE})\s+({_NUMBER_TOKEN})\s*\)", stripped)
+    if match:
+        parsed = _parse_number_token(match.group(2))
+        if parsed is None:
+            return text, None
+        value, decimals, grouped = parsed
+        return -value, _number_format(
+            decimals, grouped, prefix=f'"{match.group(1)}" ')
+    match = re.fullmatch(
+        rf"\(\s*({_NUMBER_TOKEN})\s+({_CURRENCY_CODE})\s*\)", stripped)
+    if match:
+        parsed = _parse_number_token(match.group(1))
+        if parsed is None:
+            return text, None
+        value, decimals, grouped = parsed
+        return -value, _number_format(
+            decimals, grouped, suffix=f' "{match.group(2)}"')
+    match = re.fullmatch(
+        rf"([+-]?)\s*({_CURRENCY_CODE})\s+([+-]?)({_NUMBER_TOKEN})(-?)",
+        stripped)
+    if match:
+        sign, code, inner_sign, token, trailing = match.groups()
+        if (sign and inner_sign) or (sign and trailing) \
+                or (inner_sign and trailing):
+            return text, None
+        parsed = _parse_number_token(token)
+        if parsed is None:
+            return text, None
+        value, decimals, grouped = parsed
+        if sign == "-" or inner_sign == "-" or trailing:
+            value = -value
+        return value, _number_format(decimals, grouped,
+                                     prefix=f'"{code}" ')
+    match = re.fullmatch(
+        rf"([+-]?)\s*({_NUMBER_TOKEN})\s+({_CURRENCY_CODE})(-?)",
+        stripped)
+    if match:
+        sign, token, code, trailing = match.groups()
+        if sign and trailing:
+            return text, None
+        parsed = _parse_number_token(token)
+        if parsed is None:
+            return text, None
+        value, decimals, grouped = parsed
+        if sign == "-" or trailing:
+            value = -value
+        return value, _number_format(decimals, grouped,
+                                     suffix=f' "{code}"')
 
     # Plain numbers, including a trailing minus: "10", "1,234.5", "45-".
     match = re.fullmatch(rf"([+-]?)\s*({_NUMBER_TOKEN})(-?)", stripped)
@@ -655,6 +724,162 @@ def _repair_wrapped_header(words: list, candidate, rows: list) -> list:
     return [rebuilt_row] + [list(row) for row in data]
 
 
+# An amount written as two tokens, "USD 45.00" or "45.00 USD",
+# or with the symbol in a narrow column of its own, accounting
+# style, is one cell to a reader but two to both extraction
+# strategies: the aligned gap between code and amount reads as
+# a column boundary, so the amount lands in a column with an
+# empty header and the code in a column of its own. The pair is
+# rejoined only when the header says one of the two columns is
+# unlabelled and every data row in the pair is a currency
+# amount, a lone plain number under the amount side, or empty,
+# so a real currency column with its own header ("Currency"
+# beside "Amount"), an unknown code, and a labelled pair of
+# columns keep their shape. A headerless table keeps the split
+# too, because its first row gives no empty header to go by.
+def _currency_pair(left: str, right: str):
+    """Joined amount when two adjacent cells are a split currency
+    amount, else None. The joined text must type as a number, so
+    bad grouping and identifier-like amounts stay split."""
+    prefix = rf"[+-]?\(?(?:{_CURRENCY_CODE}|{_CURRENCY})"
+    amount = rf"[+-]?{_NUMBER_TOKEN}\)?-?"
+    if re.fullmatch(prefix, left) and re.fullmatch(amount, right):
+        joined = left + ("" if left[-1] in "$€£¥₹" else " ") + right
+    elif (re.fullmatch(rf"\(?{amount}", left)
+          and re.fullmatch(rf"(?:{_CURRENCY_CODE}|{_CURRENCY})\)?",
+                           right)):
+        joined = left + " " + right
+    else:
+        return None
+    return joined if _typed_cell(joined)[1] is not None else None
+
+
+def _merge_currency_columns(rows: list) -> list:
+    """Rejoin code/symbol and amount columns split by extraction."""
+    rows = [list(row) for row in rows]
+    while len(rows) >= 3 and len({len(row) for row in rows}) == 1:
+        merged_pair = None
+        for column in range(len(rows[0]) - 1):
+            header = (rows[0][column], rows[0][column + 1])
+            if bool(header[0]) == bool(header[1]):
+                continue  # both labelled or both blank: real columns
+            # A code or symbol column between a numeric column
+            # and a labelled amount column belongs to the amount
+            # on its right, not as a suffix to the number on its
+            # left: "Qty | $ | Total" must not become "10 $".
+            if (not header[1] and column + 2 < len(rows[0])
+                    and rows[0][column + 2]
+                    and sum(1 for row in rows[1:]
+                            if _currency_pair(row[column + 1],
+                                              row[column + 2]))
+                    >= 2):
+                continue
+            complete = 0
+            joined_rows = []
+            for row in rows[1:]:
+                left, right = row[column], row[column + 1]
+                if not left and not right:
+                    joined_rows.append("")
+                    continue
+                joined = (_currency_pair(left, right)
+                          if left and right else None)
+                if joined is not None:
+                    complete += 1
+                    joined_rows.append(joined)
+                elif bool(left) != bool(right) and _typed_cell(
+                        left or right)[1] is not None:
+                    joined_rows.append(left or right)
+                else:
+                    break
+            else:
+                if complete >= 2:
+                    merged_pair = (column, header[0] or header[1],
+                                   joined_rows)
+                    break
+        if merged_pair is None:
+            return rows
+        column, header, joined_rows = merged_pair
+        rows = [[cell for index, cell in enumerate(row)
+                 if index != column + 1] for row in rows]
+        rows[0][column] = header
+        for row, joined in zip(rows[1:], joined_rows):
+            row[column] = joined
+    return rows
+
+
+# The same two-token amount in the final column fails worse
+# when the header is narrower than the amount: the text
+# strategy infers the table's right edge from the header, the
+# amount word straddles or sits past that edge, and the
+# geometry gate reads the cut lines as prose and rejects the
+# whole table, or keeps a cell clipped mid-number ("Rs. 4" for
+# "Rs. 45.00"). The final column is rebuilt from the page
+# words only when the evidence agrees it is a clipped currency
+# column: at least two data lines carry a word past the edge,
+# every rebuilt data cell types as a currency amount or a
+# plain number, and the words of each amount sit close
+# together, the way one amount is set, not across a gutter
+# from a neighbouring column of prose. A clipped description
+# column and an unknown code keep the old behaviour, table
+# rejected or cell clipped, with the words in the page text.
+def _repair_clipped_currency(words: list, candidate, rows: list):
+    """Rows with a clipped final currency column rebuilt from
+    the page words, or None when the evidence does not agree."""
+    if len(rows) < 3 or max(len(row) for row in rows) < 2:
+        return None
+    if len({len(row) for row in rows}) != 1:
+        return None
+    x0, top, x1, bottom = candidate.bbox
+    edges = sorted({round(cell[0], 2)
+                    for row in candidate.rows for cell in row.cells
+                    if cell})
+    if len(edges) < 2:
+        return None
+    lines: list = []  # [top, [words]] per text line in the table
+    for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
+        if not word.get("upright", True):
+            continue
+        centre_y = (word["top"] + word["bottom"]) / 2
+        if not (top - 2 <= centre_y <= bottom + 2
+                and word["x1"] > x0 - 2):
+            continue
+        if lines and abs(word["top"] - lines[-1][0]) <= 2:
+            lines[-1][1].append(word)
+        else:
+            lines.append([word["top"], [word]])
+    if len(lines) != len(rows):
+        return None
+    rebuilt = [list(row) for row in rows]
+    clipped_lines = 0
+    amounts = 0
+    for index, (_, line_words) in enumerate(lines):
+        tail = [word for word in line_words
+                if word["x0"] >= edges[-1] - 2]
+        if not tail:
+            if rows[index][-1]:
+                return None
+            continue
+        if any(tail[k + 1]["x0"] - tail[k]["x1"] > 14
+               for k in range(len(tail) - 1)):
+            return None  # a gutter inside the amount: not one cell
+        joined = " ".join(word["text"] for word in tail)
+        if index == 0:
+            if any(word["x1"] > x1 + 0.5 for word in tail):
+                rebuilt[0][-1] = joined
+            continue
+        if any(word["x1"] > x1 + 0.5 for word in tail):
+            clipped_lines += 1
+        value, number_format = _typed_cell(joined)
+        if number_format is None or not isinstance(value, (int, float)):
+            return None
+        if any(ch.isalpha() or ch in "$€£¥₹" for ch in joined):
+            amounts += 1
+        rebuilt[index][-1] = joined
+    if clipped_lines < 2 or amounts < 2:
+        return None
+    return rebuilt
+
+
 def _text_strategy_candidates(page, strict: bool = False) -> list:
     """(bbox, cleaned rows) for each borderless candidate that passes
     the shape and geometry gates. Strict mode, used for the bands of
@@ -730,12 +955,24 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
     tables = []
     contaminated = False
     for candidate in candidates:
-        cleaned = _repair_wrapped_header(
+        cleaned = _merge_currency_columns(_repair_wrapped_header(
             words, candidate,
-            _merge_wrapped_rows(_clean_table(candidate.extract())))
+            _merge_wrapped_rows(_clean_table(candidate.extract()))))
+        cut_lines, total_lines = _cut_line_count(words, candidate)
+        # A final currency column clipped by the inferred edge
+        # cuts words on its data lines exactly the way sliced
+        # prose does. When the clipped-column evidence agrees,
+        # the rebuilt rows are the table and the cut lines are
+        # explained, so neither the shape gate nor the cut gate
+        # below sees the clipped reading.
+        if cut_lines >= 2:
+            repaired = _repair_clipped_currency(
+                words, candidate, cleaned)
+            if repaired is not None and _looks_like_table(repaired):
+                cleaned = repaired
+                cut_lines = 0
         if not (cleaned and _looks_like_table(cleaned)):
             continue
-        cut_lines, total_lines = _cut_line_count(words, candidate)
         # A candidate whose boundaries cut words on a majority of its
         # lines is running text, not a table. Strict mode, for split
         # bands, rejects any cut at all: sliced prose can keep cut
@@ -1238,7 +1475,8 @@ def _extract_open_pdf(pdf) -> list[PageResult]:
 
         ruled = []
         for candidate in page.find_tables() or []:
-            cleaned = _clean_table(candidate.extract())
+            cleaned = _merge_currency_columns(
+                _clean_table(candidate.extract()))
             if cleaned:
                 ruled.append((candidate.bbox, cleaned))
         if ruled and text.strip():

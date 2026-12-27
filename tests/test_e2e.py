@@ -957,6 +957,91 @@ _pages = extract_pages(_make_pdf([
 check("group header with year labels stays two rows",
       _pages[0].tables == [_group_header_rows], str(_pages[0].tables))
 
+print("== currency-code amounts (code and amount in one cell) ==")
+_code_rows = [
+    ["Item", "Qty", "Total"],
+    ["Widget A", "10", "USD 45.00"],
+    ["Widget B", "3", "USD 38.97"],
+    ["Refund", "1", "(USD 5.00)"],
+    ["Gadget", "7", "EUR 70.00"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_code_rows, colWidths=[120, 60, 100])]), max_pages=10)
+check("code amounts clipped by a narrow header keep the table",
+      _pages[0].tables == [_code_rows], str(_pages[0].tables))
+
+_rupee_rows = [
+    ["Item", "Qty", "Total"],
+    ["Widget A", "10", "Rs. 45.00"],
+    ["Widget B", "3", "Rs. 38.97"],
+    ["Gadget", "7", "Rs. 70.00"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_rupee_rows, colWidths=[120, 60, 100])]), max_pages=10)
+check("rupee amounts clipped mid-number come back whole",
+      _pages[0].tables == [_rupee_rows], str(_pages[0].tables))
+
+_split_code_rows = [
+    ["Item", "Qty", "Total"],
+    ["Widget A", "10", "USD 45.00"],
+    ["Widget B", "3", "USD 38.97"],
+    ["Gadget", "7", "USD 70.00"],
+    ["Gizmo", "2", "USD 9.99"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_split_code_rows, colWidths=[120, 60, 120])]),
+    max_pages=10)
+check("code and amount split into two columns rejoin",
+      _pages[0].tables == [_split_code_rows], str(_pages[0].tables))
+
+_trailing_code_rows = [
+    ["Item", "Qty", "Total"],
+    ["Widget A", "10", "45.00 USD"],
+    ["Widget B", "3", "38.97 USD"],
+    ["Gadget", "7", "70.00 USD"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_trailing_code_rows, colWidths=[120, 60, 100])]),
+    max_pages=10)
+check("amount and trailing code split into two columns rejoin",
+      _pages[0].tables == [_trailing_code_rows],
+      str(_pages[0].tables))
+
+_symbol_source_rows = [
+    ["Item", "Qty", "", "Total"],
+    ["Widget A", "10", "$", "45.00"],
+    ["Widget B", "3", "$", "38.97"],
+    ["Gadget", "7", "$", "70.00"],
+]
+_symbol_rows = [
+    ["Item", "Qty", "Total"],
+    ["Widget A", "10", "$45.00"],
+    ["Widget B", "3", "$38.97"],
+    ["Gadget", "7", "$70.00"],
+]
+for _label, _style in [
+        ("symbol in its own column rejoins, borderless", None),
+        ("symbol in its own column rejoins, ruled",
+         _TableStyle([("GRID", (0, 0), (-1, -1), 0.5,
+                       _colors.black)]))]:
+    _pages = extract_pages(_make_pdf([
+        _Table(_symbol_source_rows, colWidths=[120, 50, 20, 70],
+               style=_style)]), max_pages=10)
+    check(_label, _pages[0].tables == [_symbol_rows],
+          str(_pages[0].tables))
+
+_own_header_rows = [
+    ["Item", "Currency", "Amount"],
+    ["Widget A", "USD", "45.00"],
+    ["Widget B", "EUR", "38.97"],
+    ["Gadget", "USD", "70.00"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_own_header_rows, colWidths=[120, 80, 80])]),
+    max_pages=10)
+check("currency column with its own header stays split",
+      _pages[0].tables == [_own_header_rows], str(_pages[0].tables))
+
 print("== typed XLSX cells and formula guard ==")
 from datetime import date as _date  # noqa: E402
 
@@ -1049,5 +1134,25 @@ _totals = [_swb["Page 1"][f"D{r}"].value for r in (2, 3, 4)]
 check("xlsx sample totals sum like a spreadsheet",
       all(isinstance(v, (int, float)) for v in _totals)
       and abs(sum(_totals) - 108.97) < 1e-9, str(_totals))
+_code_pages = [PageResult(page_number=1, tables=[[
+    ["Item", "Total"],
+    ["Widget A", "USD 1,234.56"],
+    ["Refund", "(USD 5.00)"],
+    ["Widget B", "38.97 EUR"],
+    ["Gadget", "Rs. 70.00"],
+    ["Gizmo", "₹9.99"],
+    ["Mystery", "ABC 45"],
+    ["Sku", "USD123"],
+]])]
+_cws = load_workbook(io.BytesIO(to_xlsx(_code_pages)))["Page 1"]
+check("xlsx currency-code amounts are typed with the code shown",
+      _cws["B2"].value == 1234.56
+      and _cws["B2"].number_format == '"USD" #,##0.00'
+      and _cws["B3"].value == -5.0
+      and _cws["B4"].value == 38.97
+      and _cws["B4"].number_format == '0.00 "EUR"'
+      and _cws["B5"].value == 70.0 and _cws["B6"].value == 9.99)
+check("xlsx unknown codes and product codes stay text",
+      _cws["B7"].value == "ABC 45" and _cws["B8"].value == "USD123")
 
 print(f"\nALL {len(passed)} CHECKS PASSED")
