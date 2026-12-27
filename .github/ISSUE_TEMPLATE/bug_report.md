@@ -22,7 +22,7 @@ assignees: []
 ## Environment
 
 - How you ran it: CLI / web service / MCP tool
-- Output format: xlsx / csv / json
+- Output format: xlsx / csv / tsv / json
 - Python version:
 - OS:
 

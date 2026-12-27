@@ -4,7 +4,7 @@ Invoices, statements, and reports arrive as PDFs; the numbers you actually
 need are locked in tables you end up retyping or copy-pasting into a
 spreadsheet, where columns collapse and totals drift. TableLift extracts
 those tables and gives you a clean `.xlsx` (one sheet per page, headers
-highlighted, columns auto-sized), or CSV/JSON if you prefer.
+highlighted, columns auto-sized), or CSV, TSV, or JSON if you prefer.
 
 It runs three ways from the same conversion core:
 
@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 140/140 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 146/146 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -53,8 +53,8 @@ command on your PATH:
 .venv/bin/tablelift serve --port 8000   # web UI at http://localhost:8000
 ```
 
-The CLI infers the format from the output extension (`.xlsx`, `.csv` or
-`.json`, case-insensitive). Without an extension it uses `-f` or defaults
+The CLI infers the format from the output extension (`.xlsx`, `.csv`,
+`.tsv`, or `.json`, case-insensitive). Without an extension it uses `-f` or defaults
 to XLSX. An unsupported extension or a mismatch such as `-f json -o invoice.csv`
 stops the command before it writes the file.
 
@@ -115,21 +115,24 @@ Data cells that are unambiguously numbers, currency amounts, percentages,
 or dates are written as typed Excel values with matching display formats,
 so a Total column can be summed and an Amount column sorted without
 cleanup: `10`, `$45.00`, `12.5%`, and `2026-09-01` arrive as a number, a
-currency amount, a percentage, and a date, not as text. CSV and JSON keep
+currency amount, a percentage, and a date, not as text. CSV, TSV, and JSON keep
 the extracted strings verbatim. Pages without tables fall back to their
 text, one line per row, so nothing is silently dropped.
 
 ## Features
 
-- **Formats:** XLSX (sheet per page), CSV (all tables, with page/table
-  markers), JSON (pages, tables, and text lines).
+- **Formats:** XLSX (sheet per page), CSV and TSV (all tables, with
+  page/table markers), JSON (pages, tables, and text lines). TSV is
+  the same layout tab-delimited, so amounts containing commas need
+  no quoting; cells holding a tab, quote, or newline are quoted.
 - **Typed Excel cells:** quantities, currency amounts (including
   accounting negatives such as `($45.00)`), percentages, and unambiguous
   dates become real Excel values with display formats that match the
   source text. Ambiguous values stay text on purpose: codes with leading
   zeros, long identifier-like digit strings, and slash dates that could
   be month-first or day-first. Extracted cells that look like spreadsheet
-  formulas are written as inert text in XLSX and quoted in CSV, never as
+  formulas are written as inert text in XLSX and quoted in CSV and TSV,
+  never as
   live formulas.
 - **Borderless tables:** pages with no ruling lines fall back to a
   text-position strategy that infers columns from word alignment, with
@@ -396,7 +399,7 @@ curl -F "file=@tests/fixtures/invoice.pdf" -F "email=you@example.com" \
 ```
 
 `POST /convert` takes multipart `file` + `email` (or an `X-Account-Email`
-header) and `?output_format=xlsx|csv|json`.
+header) and `?output_format=xlsx|csv|tsv|json`.
 
 ### Tiers
 
@@ -404,7 +407,7 @@ header) and `?output_format=xlsx|csv|json`.
 |---|---|---|
 | Conversions/day | 5 | 500 |
 | Max pages/file  | 10 | 200 |
-| Formats | xlsx, csv, json | xlsx, csv, json |
+| Formats | xlsx, csv, tsv, json | xlsx, csv, tsv, json |
 | AI extraction (scanned PDFs) |, | 200 pages/month included |
 
 The ChatGPT plugin is free to use within the free tier; recurring revenue
@@ -420,7 +423,7 @@ extraction **iff** `AI_API_KEY` and `AI_MODEL` are set, otherwise the
 scanned-PDF rejection stands. Each page is rendered to PNG (PyMuPDF) and
 sent to a vision-capable model through any OpenAI-compatible
 chat-completions endpoint (OpenRouter, Together, …). The model returns
-strict JSON tables, which flow through the same XLSX/CSV/JSON writers as
+strict JSON tables, which flow through the same XLSX/CSV/TSV/JSON writers as
 the text path. Responses carry `X-AI-Extracted: true`; the MCP tool
 returns `ai_extracted: true`. Verify extracted cells before trusting
 them, vision models can misread digits.
@@ -483,7 +486,7 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 - [ ] Magic-link email auth to replace operator-issued tokens
 - [ ] Stripe usage-based billing for metered AI overage
 - [ ] Postgres-backed accounts for multi-instance deployment
-- [ ] TSV export (see the `good first issue` label)
+- [x] TSV export
 - [x] Batch-convert multiple PDFs in one CLI run
 - [x] Clearer errors for password-protected PDFs
 - [x] Text-position fallback for borderless tables
@@ -494,7 +497,7 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 140 checks: health, convert xlsx/csv/json,
+.venv/bin/python tests/test_e2e.py        # 146 checks: health, convert xlsx/csv/tsv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked,
                                           # side-by-side, prose-beside and

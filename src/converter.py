@@ -1189,13 +1189,9 @@ def _csv_cell(value):
     return value
 
 
-def to_csv(pages: list[PageResult]) -> bytes:
-    """All tables flattened into one CSV, with page/table marker rows.
-
-    Cell text is verbatim except for the formula guard in _csv_cell.
-    """
+def _to_delimited(pages: list[PageResult], delimiter: str) -> bytes:
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = csv.writer(buf, delimiter=delimiter)
     for page in pages:
         if page.tables:
             for t_idx, table in enumerate(page.tables, start=1):
@@ -1216,6 +1212,24 @@ def to_csv(pages: list[PageResult]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def to_csv(pages: list[PageResult]) -> bytes:
+    """All tables flattened into one CSV, with page/table marker rows.
+
+    Cell text is verbatim except for the formula guard in _csv_cell.
+    """
+    return _to_delimited(pages, ",")
+
+
+def to_tsv(pages: list[PageResult]) -> bytes:
+    """All tables flattened into one TSV, with page/table marker rows.
+
+    Same layout and formula guard as CSV, tab-delimited, so amounts
+    containing commas need no quoting. Cells containing a tab, quote,
+    or newline are quoted by the csv module, as in CSV output.
+    """
+    return _to_delimited(pages, "\t")
+
+
 def to_json(pages: list[PageResult]) -> bytes:
     payload = {"pages": []}
     for p in pages:
@@ -1230,8 +1244,8 @@ def to_json(pages: list[PageResult]) -> bytes:
 def convert_pdf(pdf_bytes: bytes, max_pages: int, output_format: str = "xlsx") -> tuple[bytes, str, int, int]:
     """Full pipeline. Returns (file_bytes, extension, n_pages, n_tables)."""
     fmt = (output_format or "xlsx").lower()
-    if fmt not in ("xlsx", "csv", "json"):
-        raise ValueError("format must be one of: xlsx, csv, json")
+    if fmt not in ("xlsx", "csv", "tsv", "json"):
+        raise ValueError("format must be one of: xlsx, csv, tsv, json")
 
     pages = extract_pages(pdf_bytes, max_pages=max_pages)
     n_tables = sum(len(p.tables) for p in pages)
@@ -1240,4 +1254,6 @@ def convert_pdf(pdf_bytes: bytes, max_pages: int, output_format: str = "xlsx") -
         return to_xlsx(pages), "xlsx", len(pages), n_tables
     if fmt == "csv":
         return to_csv(pages), "csv", len(pages), n_tables
+    if fmt == "tsv":
+        return to_tsv(pages), "tsv", len(pages), n_tables
     return to_json(pages), "json", len(pages), n_tables

@@ -41,7 +41,7 @@ def pdf_to_excel(pdf_base64: str, email: str, output_format: str = "xlsx") -> di
     Args:
         pdf_base64: The PDF file content, base64-encoded.
         email: The user's email address (used for the free-tier quota).
-        output_format: "xlsx" (default), "csv", or "json".
+        output_format: "xlsx" (default), "csv", "tsv", or "json".
 
     Returns a dict with filename, base64 file content, page/table counts,
     or an "error" key with a human-readable message.

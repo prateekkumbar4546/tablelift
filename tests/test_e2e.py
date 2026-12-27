@@ -3,7 +3,7 @@
 Run from the project root:
     .venv/bin/python tests/test_e2e.py
 
-Covers: /health, /convert (xlsx/csv/json), scanned-PDF rejection,
+Covers: /health, /convert (xlsx/csv/tsv/json), scanned-PDF rejection,
 password-protected PDF rejection,
 free-tier quota (5/day), page-limit enforcement, landing page, MCP tool,
 and the AI extraction path (mocked vision model): enable/disable, Pro vs
@@ -82,6 +82,16 @@ print("== /convert csv ==")
 r = post_convert(f"{FIX}/invoice.pdf", fmt="csv", email="csv@example.com")
 check("csv 200", r.status_code == 200)
 check("csv content", b"Widget A" in r.content and b"# Page 2" in r.content)
+
+print("== /convert tsv ==")
+r = post_convert(f"{FIX}/invoice.pdf", fmt="tsv", email="tsv@example.com")
+check("tsv 200", r.status_code == 200, f"status={r.status_code}")
+check("tsv content-type and disposition",
+      "tab-separated-values" in r.headers["content-type"]
+      and r.headers["content-disposition"].endswith('.tsv"'))
+check("tsv content is tab-delimited",
+      b"Widget A\t10\t$4.50\t$45.00" in r.content
+      and b"# Page 2, Table 1" in r.content)
 
 print("== /convert json ==")
 r = post_convert(f"{FIX}/invoice.pdf", fmt="json", email="json@example.com")
@@ -280,6 +290,9 @@ with TemporaryDirectory() as tmp:
           and b"Widget A," in csv_path.read_bytes())
     check("CLI infers uppercase JSON", cli([*args, "-o", str(json_path)]) == 0
           and len(json.loads(json_path.read_bytes())["pages"]) == 2)
+    tsv_path = source.with_suffix(".tsv")
+    check("CLI infers TSV", cli([*args, "-o", str(tsv_path)]) == 0
+          and b"Widget A\t10\t" in tsv_path.read_bytes())
     check("CLI defaults to XLSX", cli(args) == 0
           and source.with_suffix(".xlsx").read_bytes().startswith(b"PK"))
 
@@ -792,7 +805,7 @@ check("shape gate accepts long cells with numeric columns",
 print("== typed XLSX cells and formula guard ==")
 from datetime import date as _date  # noqa: E402
 
-from src.converter import PageResult, to_csv, to_json, to_xlsx  # noqa: E402
+from src.converter import PageResult, to_csv, to_json, to_tsv, to_xlsx  # noqa: E402
 
 _typed_pages = [PageResult(page_number=1, tables=[[
     ["Item", "2026", "Qty", "Total", "Share", "Date", "Code"],
@@ -841,6 +854,15 @@ check("csv formula-like cells are quoted, signed numbers untouched",
       "'=SUM(D2:D4)" in _csv_text and "'+cmd" in _csv_text
       and "'=cmd line" in _csv_text and ",-1," in _csv_text
       and "$1,234.56" in _csv_text)
+_tsv_pages = [PageResult(page_number=1, tables=[[
+    ["Item", "Note", "Qty"],
+    ["Widget, A", "two\twords", "10"],
+    ["=SUM(C2:C3)", "line one\nline two", "-1"],
+]])]
+_tsv_text = to_tsv(_tsv_pages).decode("utf-8")
+check("tsv keeps commas bare, quotes tabs and newlines, guards formulas",
+      "Widget, A\t\"two\twords\"\t10" in _tsv_text
+      and "'=SUM(C2:C3)\t\"line one\nline two\"\t-1" in _tsv_text)
 check("json keeps extracted strings verbatim",
       json.loads(to_json(_typed_pages))["pages"][0]["tables"][0][1][3]
       == "$1,234.56")
@@ -854,6 +876,10 @@ _cwb = load_workbook(io.BytesIO(to_xlsx(_continued_pages)))
 check("xlsx continuation page points at the stitched sheet",
       _cwb["Page 1"].max_row == len(_long_rows)
       and "continued from page 1" in _cwb["Page 2"]["A1"].value)
+check("tsv marks the continuation page, header once",
+      to_tsv(_continued_pages).decode("utf-8").count("Item\tQty\tTotal") == 1
+      and "# Page 2 (table continued from page 1)"
+      in to_tsv(_continued_pages).decode("utf-8"))
 check("csv and json mark the continuation page, header once",
       to_csv(_continued_pages).decode("utf-8").count("Item,Qty,Total") == 1
       and "# Page 2 (table continued from page 1)"

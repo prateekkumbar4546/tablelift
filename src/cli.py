@@ -28,7 +28,7 @@ from .converter import (
 )
 
 __version__ = "0.2.0"
-OUTPUT_FORMATS = ("xlsx", "csv", "json")
+OUTPUT_FORMATS = ("xlsx", "csv", "tsv", "json")
 
 
 def _expand_inputs(inputs: list[str]) -> tuple[list[Path], list[str]]:
@@ -210,7 +210,7 @@ def _serve(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="tablelift",
-        description="Convert PDF tables to Excel, CSV, or JSON.",
+        description="Convert PDF tables to Excel, CSV, TSV, or JSON.",
     )
     parser.add_argument("--version", action="version", version=f"tablelift {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)

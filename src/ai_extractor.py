@@ -4,7 +4,7 @@ When a PDF has no extractable text, its pages are rendered to images and sent
 to a vision-capable model through any OpenAI-compatible chat-completions
 endpoint (OpenRouter, Together, etc.). The model returns tables as strict
 JSON, which is converted into the same ``PageResult`` structures the text
-pipeline produces, so xlsx/csv/json output is identical downstream.
+pipeline produces, so xlsx/csv/tsv/json output is identical downstream.
 
 The feature is DISABLED unless both ``AI_API_KEY`` and ``AI_MODEL`` are set.
 No network call is ever made without a key. The HTTP layer is isolated in
@@ -30,7 +30,7 @@ import json
 import os
 import urllib.request
 
-from .converter import PageResult, to_csv, to_json, to_xlsx
+from .converter import PageResult, to_csv, to_json, to_tsv, to_xlsx
 
 
 class AIDisabledError(RuntimeError):
@@ -324,8 +324,8 @@ def convert_pdf_ai(
 ) -> tuple[bytes, str, int, int]:
     """AI pipeline end to end. Returns (file_bytes, extension, n_pages, n_tables)."""
     fmt = (output_format or "xlsx").lower()
-    if fmt not in ("xlsx", "csv", "json"):
-        raise ValueError("format must be one of: xlsx, csv, json")
+    if fmt not in ("xlsx", "csv", "tsv", "json"):
+        raise ValueError("format must be one of: xlsx, csv, tsv, json")
 
     pages = extract_ai_pages(pdf_bytes, max_pages=max_pages)
     n_tables = sum(len(p.tables) for p in pages)
@@ -334,4 +334,6 @@ def convert_pdf_ai(
         return to_xlsx(pages), "xlsx", len(pages), n_tables
     if fmt == "csv":
         return to_csv(pages), "csv", len(pages), n_tables
+    if fmt == "tsv":
+        return to_tsv(pages), "tsv", len(pages), n_tables
     return to_json(pages), "json", len(pages), n_tables
