@@ -5,6 +5,7 @@ type: software
 authors:
   - family-names: Kumbar
     given-names: Prateek Kumar
+    orcid: "https://orcid.org/0009-0004-3194-6672"
 abstract: "Extract tables from PDFs into clean Excel workbooks, or CSV and JSON."
 version: 0.2.0
 repository-code: "https://github.com/prateekkumbar4546/tablelift"
