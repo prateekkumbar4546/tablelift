@@ -5,6 +5,7 @@ rejected with a clear message instead of producing garbage output.
 """
 from __future__ import annotations
 
+import bisect
 import csv
 import io
 import json
@@ -47,6 +48,97 @@ class PageResult:
     # started on an earlier page and was stitched into it, so the
     # writers can point there instead of repeating the page as text.
     continued_from: int | None = None
+
+
+# A superscript footnote marker is set smaller than its host
+# text and raised above the baseline, which puts it on its own
+# visual line: read by word position, a borderless table gains
+# a fake row holding only the marker above its host row, a
+# ruled table keeps the marker as a stray first line inside
+# the cell, and a two-digit marker can be clipped to one digit
+# by the inferred table edge. The marker is put back on its
+# host before extraction by rewriting the character itself:
+# its text becomes the superscript character a reader sees,
+# and its box moves onto the host baseline, so word grouping
+# and cell reading both keep it with the host word. A
+# character only counts as a marker when it is smaller than
+# the character it follows, raised at both top and bottom,
+# and hard against that character, so a smaller-font column
+# set on the same baseline, small print below the table, and
+# a product code at full size are untouched. A true exponent
+# is rewritten the same way, which preserves its meaning
+# instead of gluing it into the base number.
+# No superscript q exists in Unicode, so q is not a marker
+# character here and a raised q keeps the old behaviour.
+_MARKER_CHARS = "0123456789+-=()abcdefghijklmnoprstuvwxyz*†‡§¶"
+_SUPERSCRIPT_TEXT = str.maketrans(
+    _MARKER_CHARS,
+    "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ*†‡§¶")
+
+
+def _normalize_superscript_markers(page) -> None:
+    """Rewrite raised marker characters onto their host line,
+    in place on the page character list."""
+    chars = [char for char in page.chars
+             if char.get("upright", True) and char["text"].strip()]
+    if len(chars) < 2:
+        return
+    by_right_edge = sorted(chars, key=lambda char: char["x1"])
+    right_edges = [char["x1"] for char in by_right_edge]
+    # id(char) -> (host char, original top, original size) for
+    # markers already rewritten, so a multi-character marker
+    # continues its run instead of looking for a new host.
+    rewritten = {}
+    for char in sorted(chars, key=lambda char: char["x0"]):
+        if len(char["text"]) != 1 \
+                or char["text"] not in _MARKER_CHARS:
+            continue
+        start = bisect.bisect_left(right_edges, char["x0"] - 4.5)
+        stop = bisect.bisect_right(right_edges, char["x0"] + 1)
+        neighbours = [other for other in by_right_edge[start:stop]
+                      if other is not char
+                      and other["x0"] < char["x0"]]
+        if not neighbours:
+            continue
+        previous = max(neighbours, key=lambda other: other["x1"])
+        host = None
+        if id(previous) in rewritten:
+            run_host, run_top, run_size = rewritten[id(previous)]
+            if (char["x0"] - previous["x1"] <= 2
+                    and abs(char["top"] - run_top) <= 1
+                    and abs(char["size"] - run_size) <= 0.5):
+                host = run_host
+        if host is None:
+            for other in sorted(neighbours,
+                                key=lambda other: -other["x1"]):
+                if id(other) in rewritten:
+                    continue
+                if char["size"] > 0.88 * other["size"]:
+                    continue
+                if other["top"] < char["top"] + max(
+                        1.0, 0.1 * other["size"]):
+                    continue
+                if other["bottom"] < char["bottom"] + max(
+                        1.5, 0.18 * other["size"]):
+                    continue
+                if char["bottom"] <= other["top"]:
+                    continue
+                host = other
+                break
+        if host is None:
+            continue
+        rewritten[id(char)] = (host, char["top"], char["size"])
+        width = char["x1"] - char["x0"]
+        if char["x0"] - host["x1"] > 2:
+            # A marker set after a space: pull it against the
+            # host so word grouping keeps the two together.
+            char["x0"] = host["x1"] + 0.1
+            char["x1"] = char["x0"] + width
+        char["text"] = char["text"].translate(_SUPERSCRIPT_TEXT)
+        char["top"] = host["top"]
+        char["bottom"] = host["bottom"]
+        if "doctop" in char and "doctop" in host:
+            char["doctop"] = host["doctop"]
 
 
 def _clean_table(raw_table) -> list:
@@ -170,6 +262,12 @@ def _parse_date(text: str) -> date | None:
     return None
 
 
+# A footnote marker kept on its host cell, as superscript
+# characters: "$45.00" with a raised 1 arrives as "$45.00¹".
+_MARKER_SUFFIX = re.compile(
+    r"^(.*\S)([⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ*†‡]+)$")
+
+
 def _typed_cell(text: str):
     """Convert extracted text to a typed spreadsheet value.
 
@@ -180,6 +278,20 @@ def _typed_cell(text: str):
     stripped = text.strip()
     if not stripped:
         return text, None
+
+    # A footnote marker on an amount, percentage, or date does
+    # not change the value, so the cell still types and the
+    # marker rides in the display format, where a reader can
+    # still see which note applies. A plain integer with a
+    # marker stays text: "10⁶" is an exponent as often as a
+    # count with a note, and typing it as 10 would silently
+    # change the value a sum produces.
+    marker_match = _MARKER_SUFFIX.match(stripped)
+    if marker_match:
+        value, number_format = _typed_cell(marker_match.group(1))
+        if number_format is None or number_format in ("0", "#,##0"):
+            return text, None
+        return value, f'{number_format}"{marker_match.group(2)}"'
 
     parsed_date = _parse_date(stripped)
     if parsed_date is not None:
@@ -675,7 +787,9 @@ def _repair_wrapped_header(words: list, candidate, rows: list) -> list:
         header_lines += 1
     header = rows[:header_lines]
     data = rows[header_lines:]
-    if any(any(ch.isdigit() for ch in cell)
+    # A footnote marker on a header is not a digit in the
+    # header text: "Total amount¹" still wraps like a header.
+    if any(any(ch.isdigit() and ch.isascii() for ch in cell)
            for row in header for cell in row):
         return rows
     if sum(1 for row in data
@@ -742,7 +856,10 @@ def _currency_pair(left: str, right: str):
     amount, else None. The joined text must type as a number, so
     bad grouping and identifier-like amounts stay split."""
     prefix = rf"[+-]?\(?(?:{_CURRENCY_CODE}|{_CURRENCY})"
-    amount = rf"[+-]?{_NUMBER_TOKEN}\)?-?"
+    # The amount side may carry a footnote marker: "USD" beside
+    # "45.00¹" is still one amount.
+    amount = (rf"[+-]?{_NUMBER_TOKEN}\)?-?"
+              r"[⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ*†‡]*")
     if re.fullmatch(prefix, left) and re.fullmatch(amount, right):
         joined = left + ("" if left[-1] in "$€£¥₹" else " ") + right
     elif (re.fullmatch(rf"\(?{amount}", left)
@@ -872,7 +989,8 @@ def _repair_clipped_currency(words: list, candidate, rows: list):
         value, number_format = _typed_cell(joined)
         if number_format is None or not isinstance(value, (int, float)):
             return None
-        if any(ch.isalpha() or ch in "$€£¥₹" for ch in joined):
+        if any(ch.isalpha() or ch in "$€£¥₹" for ch in joined) \
+                or _MARKER_SUFFIX.match(joined):
             amounts += 1
         rebuilt[index][-1] = joined
     if clipped_lines < 2 or amounts < 2:
@@ -1470,6 +1588,9 @@ def _extract_open_pdf(pdf) -> list[PageResult]:
     placed_pages: list = []
     total_text_chars = 0
     for i, page in enumerate(pdf.pages, start=1):
+        # Footnote markers back onto their host line before
+        # any reading of the page; see the function.
+        _normalize_superscript_markers(page)
         text = page.extract_text() or ""
         total_text_chars += len(text.strip())
 

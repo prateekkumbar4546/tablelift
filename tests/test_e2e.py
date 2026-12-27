@@ -1042,6 +1042,106 @@ _pages = extract_pages(_make_pdf([
 check("currency column with its own header stays split",
       _pages[0].tables == [_own_header_rows], str(_pages[0].tables))
 
+print("== superscript footnote markers ==")
+
+
+def _marker_cells(rows):
+    cells = []
+    for row in rows:
+        line = []
+        for cell in row:
+            if "^" in cell:
+                host, marker = cell.split("^", 1)
+                cell = f"{host}<super>{marker}</super>"
+            line.append(_Paragraph(cell, _sheet["BodyText"]))
+        cells.append(line)
+    return cells
+
+
+_marker_rows = [
+    ["Item", "Qty", "Total¹"],
+    ["Widget A²", "10", "$45.00¹"],
+    ["Widget B", "3", "$38.97*"],
+    ["Gadget", "7³", "12.5%²"],
+    ["Gizmo", "2", "$9.99¹²"],
+]
+_marker_source = [
+    ["Item", "Qty", "Total^1"],
+    ["Widget A^2", "10", "$45.00^1"],
+    ["Widget B", "3", "$38.97^*"],
+    ["Gadget", "7^3", "12.5%^2"],
+    ["Gizmo", "2", "$9.99^12"],
+]
+for _label, _style in [
+        ("footnote markers stay on their cells, borderless", None),
+        ("footnote markers stay on their cells, ruled",
+         _TableStyle([("GRID", (0, 0), (-1, -1), 0.5,
+                       _colors.black)]))]:
+    _pages = extract_pages(_make_pdf([
+        _Table(_marker_cells(_marker_source),
+               colWidths=[140, 70, 110], style=_style)]),
+        max_pages=10)
+    check(_label, _pages[0].tables == [_marker_rows],
+          str(_pages[0].tables))
+
+_small_style = _ParagraphStyle("smallnote", parent=_sheet["BodyText"],
+                               fontSize=8, leading=10)
+_pages = extract_pages(_make_pdf([
+    _Table(_marker_cells(_marker_source), colWidths=[140, 70, 110]),
+    _Spacer(1, 6),
+    _Paragraph("1. Includes tax. 2. Restocked in March.",
+               _small_style)]), max_pages=10)
+check("footnote notes below the table stay out of it",
+      _pages[0].tables == [_marker_rows], str(_pages[0].tables))
+
+_code_marker_rows = [
+    ["Item", "Qty", "Total¹"],
+    ["Widget A", "10", "USD 45.00¹"],
+    ["Widget B", "3", "USD 38.97"],
+    ["Gadget", "7", "EUR 70.00²"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_marker_cells([
+        ["Item", "Qty", "Total^1"],
+        ["Widget A", "10", "USD 45.00^1"],
+        ["Widget B", "3", "USD 38.97"],
+        ["Gadget", "7", "EUR 70.00^2"],
+    ]), colWidths=[120, 60, 120])]), max_pages=10)
+check("footnote markers on code amounts keep one cell",
+      _pages[0].tables == [_code_marker_rows],
+      str(_pages[0].tables))
+
+_small_column_rows = [
+    ["Item", "Qty", "Note"],
+    ["Widget A", "10", "restocked"],
+    ["Widget B", "3", "clearance"],
+    ["Gadget", "7", "seasonal"],
+]
+_pages = extract_pages(_make_pdf([_Table([
+    [_Paragraph(cell, _sheet["BodyText"]) for cell in
+     _small_column_rows[0]],
+    *[[_Paragraph(row[0], _sheet["BodyText"]),
+       _Paragraph(row[1], _sheet["BodyText"]),
+       _Paragraph(row[2], _small_style)]
+      for row in _small_column_rows[1:]],
+], colWidths=[120, 60, 110])]), max_pages=10)
+check("smaller-font column on the baseline stays put",
+      _pages[0].tables == [_small_column_rows],
+      str(_pages[0].tables))
+
+_product_code_rows = [
+    ["Item", "Sku", "Total"],
+    ["Widget A2", "00123", "$45.00"],
+    ["Widget B10", "00456", "$38.97"],
+    ["Gadget X9", "00789", "$70.00"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_product_code_rows, colWidths=[120, 80, 80])]),
+    max_pages=10)
+check("product codes at full size are not markers",
+      _pages[0].tables == [_product_code_rows],
+      str(_pages[0].tables))
+
 print("== typed XLSX cells and formula guard ==")
 from datetime import date as _date  # noqa: E402
 
@@ -1154,5 +1254,20 @@ check("xlsx currency-code amounts are typed with the code shown",
       and _cws["B5"].value == 70.0 and _cws["B6"].value == 9.99)
 check("xlsx unknown codes and product codes stay text",
       _cws["B7"].value == "ABC 45" and _cws["B8"].value == "USD123")
+_marker_pages = [PageResult(page_number=1, tables=[[
+    ["Item", "Total", "Share", "Qty"],
+    ["Widget A", "$45.00¹", "12.5%²", "7³"],
+    ["Widget B", "USD 38.97*", "3.0%", "10⁶"],
+]])]
+_mws = load_workbook(io.BytesIO(to_xlsx(_marker_pages)))["Page 1"]
+check("xlsx amounts with footnote markers type, marker shown",
+      _mws["B2"].value == 45.0
+      and _mws["B2"].number_format == '"$"0.00"¹"'
+      and _mws["B3"].value == 38.97
+      and _mws["B3"].number_format == '"USD" 0.00"*"'
+      and _mws["C2"].value == 0.125
+      and _mws["C2"].number_format == '0.0%"²"')
+check("xlsx plain integers with markers stay text",
+      _mws["D2"].value == "7³" and _mws["D3"].value == "10⁶")
 
 print(f"\nALL {len(passed)} CHECKS PASSED")

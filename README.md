@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 174/174 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 182/182 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -128,7 +128,8 @@ text, one line per row, so nothing is silently dropped.
 - **Typed Excel cells:** quantities, currency amounts (including
   accounting negatives such as `($45.00)` and code amounts such as
   `USD 45.00`, `45.00 EUR`, and `Rs. 45.00`, with the code kept in
-  the display format), percentages, and unambiguous
+  the display format), amounts carrying a footnote marker (the
+  marker kept in the display format), percentages, and unambiguous
   dates become real Excel values with display formats that match the
   source text. Ambiguous values stay text on purpose: codes with leading
   zeros, long identifier-like digit strings, and slash dates that could
@@ -201,6 +202,16 @@ text, one line per row, so nothing is silently dropped.
   of the table being rejected for the words past the inferred
   edge. A currency column with its own header stays a column of
   its own. See the benchmark notes below.
+- **Footnote markers:** a small raised marker on a header, a
+  row label, or an amount stays on its cell as a superscript
+  character, instead of arriving as a fake row above its host
+  row in a borderless table or a stray first line inside the
+  cell in a ruled one, and a two-digit marker is not clipped
+  to one digit by the inferred table edge. An amount or
+  percentage carrying a marker still types as a number in the
+  workbook, with the marker in the display format; a plain
+  integer with a marker stays text, because an exponent and a
+  count with a note look alike. See the benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -497,6 +508,37 @@ not currency amounts keeps the old behaviour. These slices
 are synthetic with fictional data; they locate failure modes
 and do not estimate accuracy on real documents.
 
+A footnote-markers slice (`benchmarks/footnote_markers.py`, 9
+synthetic documents with markers on headers, row labels, and
+amounts, borderless, ruled, and booktabs styles, asterisk,
+dagger, and letter markers, markers on currency-code amounts,
+a four-column statement, the notes printed below the table,
+and an exponent, plus guards for a plain table, a
+smaller-font column set on the same baseline, product codes
+at full size, and prose with a citation marker) measured the
+marker split the checks above still missed. A marker is set
+smaller than its host text and raised above the baseline, so
+it sits on its own visual line: a borderless table gained a
+fake row holding only the marker, a ruled table kept it as a
+stray first line inside the cell, and a two-digit marker was
+clipped to one digit: mean cell F1 0.4645 and 0 of 9 tables
+exact. A character that is smaller than the character it
+follows, raised at both top and bottom, and hard against it
+is now rewritten as the superscript character a reader sees
+and moved onto the host baseline before extraction, so word
+grouping and cell reading keep it with its host, and an
+amount or percentage carrying a marker types as a number
+with the marker in the display format: after the fix, all 9
+documents return their tables clean, mean cell F1 1.0000, 9
+of 9 tables exact, every guard unchanged, and re-running the
+slices above still gives mean cell F1 1.0000 on each. Known
+limits of the fix: a marker set at the same size as its host,
+a raised q (Unicode has no superscript q), and subscripts
+keep the old behaviour, and a plain integer with a marker
+stays text in the workbook. These slices are synthetic with
+fictional data; they locate failure modes and do not
+estimate accuracy on real documents.
+
 ## Web service
 
 ```bash
@@ -633,7 +675,7 @@ allowance that is $0.009 of revenue per page.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 174 checks: health, convert xlsx/csv/tsv/json,
+.venv/bin/python tests/test_e2e.py        # 182 checks: health, convert xlsx/csv/tsv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked,
                                           # side-by-side, prose-beside and
