@@ -548,6 +548,113 @@ def _prose_column(words: list) -> bool:
     return lowercase * 2 > len(lines)
 
 
+# A borderless table whose header cells wrap onto a second line
+# arrives with the header split in two: the text strategy reads
+# each visual line as a row, so the continuation line is a fake
+# data row under the first, and a header word running past the
+# right edge the data columns suggest is clipped mid-word, with
+# the rest of the word lost. A ruled table never splits this
+# way, because the grid says where the header row ends. The
+# header lines are put back together only when the evidence
+# agrees: the leading lines sit at tight leading, closer than
+# the data rows below them, the way wrapped lines inside one
+# cell are set, where separate rows carry cell padding; the
+# header text holds no digits; the rows below mostly do, so the
+# second line is not a first data row of an all-text table; and
+# the split shows itself, as a header cell left empty on the
+# first line and filled on the next, a continuation cell
+# starting lowercase, or a header word clipped by the table
+# edge or cut by a column boundary. The rebuilt header comes
+# from the page words themselves, each assigned to the column
+# its centre falls in, so clipped words come back whole. A
+# section header row above the header, a group header with
+# year labels, and a header set at loose leading keep their
+# rows, and a single-line header is only rebuilt when a word
+# was clipped, never merged with the data under it.
+def _repair_wrapped_header(words: list, candidate, rows: list) -> list:
+    """Rejoin a wrapped borderless header split into two rows,
+    and restore header words clipped by the inferred table edge."""
+    if len(rows) < 3 or max(len(row) for row in rows) < 2:
+        return rows
+    x0, top, x1, bottom = candidate.bbox
+    lines: list = []  # [top, [words]] per text line inside the table
+    for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
+        if not word.get("upright", True):
+            continue
+        centre_y = (word["top"] + word["bottom"]) / 2
+        if not (top - 2 <= centre_y <= bottom + 2
+                and x0 - 2 <= word["x0"] <= x1 + 2):
+            continue
+        if lines and abs(word["top"] - lines[-1][0]) <= 2:
+            lines[-1][1].append(word)
+        else:
+            lines.append([word["top"], [word]])
+    if len(lines) < 3:
+        return rows
+    gaps = [lines[i + 1][0] - lines[i][0]
+            for i in range(len(lines) - 1)]
+    ordered = sorted(gaps)
+    median_gap = ordered[len(ordered) // 2]
+    if median_gap <= 0:
+        return rows
+    # Header lines chain at tight leading; the chain stops at
+    # the first gap as wide as a data row's. At most three
+    # lines, and at least two data rows must remain under it.
+    header_lines = 1
+    while (header_lines < 3 and header_lines < len(rows) - 2
+           and gaps[header_lines - 1] < 0.85 * median_gap):
+        header_lines += 1
+    header = rows[:header_lines]
+    data = rows[header_lines:]
+    if any(any(ch.isdigit() for ch in cell)
+           for row in header for cell in row):
+        return rows
+    if sum(1 for row in data
+           if any(any(ch.isdigit() for ch in cell) for cell in row)
+           ) * 2 < len(data):
+        return rows
+    edges = sorted({round(cell[0], 2)
+                    for row in candidate.rows for cell in row.cells
+                    if cell})
+    if len(edges) < 2:
+        return rows
+    clipped = any(
+        word["x1"] > x1 + 2
+        or any(word["x0"] < edge - 0.5 and word["x1"] > edge + 0.5
+               for edge in edges[1:])
+        for _, line_words in lines[:header_lines]
+        for word in line_words)
+    if header_lines == 1 and not clipped:
+        return rows
+    if header_lines > 1 and not clipped:
+        empty_filled = any(
+            not header[0][col] and any(row[col] for row in header[1:])
+            for col in range(min(len(row) for row in header)))
+        lowercase = any(cell[:1].islower()
+                        for row in header[1:] for cell in row if cell)
+        if not (empty_filled or lowercase):
+            return rows
+    n_cols = max(len(row) for row in rows)
+    rebuilt = [[] for _ in range(n_cols)]
+    for _, line_words in lines[:header_lines]:
+        for word in line_words:
+            centre_x = (word["x0"] + word["x1"]) / 2
+            column = 0
+            for index, edge in enumerate(edges):
+                if centre_x >= edge:
+                    column = index
+            if column < n_cols:
+                rebuilt[column].append(word["text"])
+    rebuilt_row = [" ".join(parts) for parts in rebuilt]
+    filled_before = {col for row in header
+                     for col, cell in enumerate(row) if cell}
+    if sum(1 for cell in rebuilt_row if cell) < 2:
+        return rows
+    if any(not rebuilt_row[col] for col in filled_before):
+        return rows
+    return [rebuilt_row] + [list(row) for row in data]
+
+
 def _text_strategy_candidates(page, strict: bool = False) -> list:
     """(bbox, cleaned rows) for each borderless candidate that passes
     the shape and geometry gates. Strict mode, used for the bands of
@@ -623,7 +730,9 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
     tables = []
     contaminated = False
     for candidate in candidates:
-        cleaned = _merge_wrapped_rows(_clean_table(candidate.extract()))
+        cleaned = _repair_wrapped_header(
+            words, candidate,
+            _merge_wrapped_rows(_clean_table(candidate.extract())))
         if not (cleaned and _looks_like_table(cleaned)):
             continue
         cut_lines, total_lines = _cut_line_count(words, candidate)

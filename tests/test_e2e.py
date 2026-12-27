@@ -891,6 +891,72 @@ check("one-column ruled list stays one column",
       _pages[0].tables == [[["Item"]] + _list_rows],
       str(_pages[0].tables))
 
+print("== wrapped headers (borderless header cells on two lines) ==")
+_head_style = _ParagraphStyle("head", parent=_sheet["BodyText"],
+                              fontName="Helvetica-Bold", fontSize=10,
+                              leading=12)
+_wrapped_header_rows = [
+    ["Customer account number", "Quantity ordered", "Total amount due"],
+    ["A-101", "10", "$45.00"],
+    ["A-102", "3", "$38.97"],
+    ["A-103", "7", "$25.00"],
+    ["A-104", "12", "$60.00"],
+]
+_header_cells = [[_Paragraph(cell, _head_style) if index == 0 else cell
+                  for cell in row]
+                 for index, row in enumerate(_wrapped_header_rows)]
+for _label, _style in [
+        ("wrapped borderless header rejoins into one row", None),
+        ("wrapped booktabs header rejoins into one row",
+         _TableStyle([("LINEABOVE", (0, 0), (-1, 0), 1, _colors.black),
+                      ("LINEBELOW", (0, 0), (-1, 0), 0.5, _colors.black),
+                      ("LINEBELOW", (0, -1), (-1, -1), 1,
+                       _colors.black)]))]:
+    _pages = extract_pages(_make_pdf([
+        _Table(_header_cells, colWidths=[90, 70, 80], style=_style)]),
+        max_pages=10)
+    check(_label, _pages[0].tables == [_wrapped_header_rows],
+          str(_pages[0].tables))
+
+_clipped_header_rows = [
+    ["Customer account", "Total amount"],
+    ["North region", "$1,204.50"],
+    ["South region", "$986.00"],
+    ["East region", "$1,512.25"],
+    ["West region", "$873.00"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table([[_Paragraph(cell, _head_style) if index == 0 else cell
+             for cell in row]
+            for index, row in enumerate(_clipped_header_rows)],
+           colWidths=[110, 110])]), max_pages=10)
+check("header word clipped by narrow data comes back whole",
+      _pages[0].tables == [_clipped_header_rows], str(_pages[0].tables))
+
+_section_rows = [
+    ["Fruit", "", ""],
+    ["Item", "Qty", "Total"],
+    ["Apple", "10", "$5.00"],
+    ["Pear", "4", "$2.00"],
+    ["Kale", "2", "$3.50"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_section_rows, colWidths=[120, 60, 80])]), max_pages=10)
+check("section header row above the header stays its own row",
+      _pages[0].tables == [_section_rows], str(_pages[0].tables))
+
+_group_header_rows = [
+    ["", "2025", "2026"],
+    ["Region", "Orders", "Orders"],
+    ["North", "10", "12"],
+    ["South", "8", "9"],
+    ["East", "7", "11"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_group_header_rows, colWidths=[120, 80, 80])]), max_pages=10)
+check("group header with year labels stays two rows",
+      _pages[0].tables == [_group_header_rows], str(_pages[0].tables))
+
 print("== typed XLSX cells and formula guard ==")
 from datetime import date as _date  # noqa: E402
 

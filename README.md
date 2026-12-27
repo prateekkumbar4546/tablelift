@@ -182,6 +182,15 @@ text, one line per row, so nothing is silently dropped.
   re-read by word position under the same gates as a borderless
   table, and a genuine one-column list, ruled or shaded, stays
   one column. See the benchmark notes below.
+- **Wrapped headers:** a borderless table whose header cells
+  wrap onto a second line keeps one header row, instead of the
+  continuation line arriving as a fake data row and a header
+  word running past the edge the data columns suggest being
+  clipped mid-word. The header lines are rejoined only when
+  they sit at the tight leading wrapped lines inside one cell
+  are set at, hold no digits, and sit over data rows that
+  mostly do, so a section header row and a group header with
+  year labels keep their rows. See the benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -418,6 +427,33 @@ for example one with mostly long sentence cells, keeps the
 single-column reading with every word preserved. These slices
 are synthetic with fictional data; they locate failure modes
 and do not estimate accuracy on real documents.
+
+A wrapped-headers slice (`benchmarks/wrapped_headers.py`, 8
+synthetic documents with one or every header cell wrapping
+onto a second line, borderless, booktabs, and shaded-header
+styles, explicit two-line breaks, four columns, a single-line
+header clipped by narrow data, and wrapped headers under a
+caption, plus guards for a plain header, a section header row,
+a group header with year labels, an all-text table, a ruled
+wrapped header, a wrapped description cell, and a prose page)
+measured the header split the checks above still missed. Read
+by word position, each visual line is a row, so the second
+header line arrived as a fake data row and a header word past
+the inferred table edge was clipped mid-word with the rest
+lost: mean cell F1 0.7753 and 0 of 8 tables exact. Header
+lines at tight leading over mostly numeric data rows are now
+rebuilt from the page words, each assigned to the column its
+centre falls in, so clipped words come back whole: after the
+fix, all 8 documents return their tables clean, mean cell F1
+1.0000, 8 of 8 tables exact, every guard unchanged,
+re-running the slices above still gives mean cell F1 1.0000
+on each, and re-running the 64-document set gives the same
+2,872 correct cells as before the change. Known limits of
+the fix: a header set at loose leading, a header holding
+digits such as year labels, and a wrapped header over
+all-text data rows stay split with every word preserved.
+These slices are synthetic with fictional data; they locate
+failure modes and do not estimate accuracy on real documents.
 
 ## Web service
 
