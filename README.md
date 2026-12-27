@@ -212,6 +212,16 @@ text, one line per row, so nothing is silently dropped.
   workbook, with the marker in the display format; a plain
   integer with a marker stays text, because an exponent and a
   count with a note look alike. See the benchmark notes below.
+- **Final-column dates:** a spelled-out date such as
+  `12 Jan 2026` or `Jan 12, 2026` closing each row under a
+  short `Date` header stays whole, instead of the year running
+  past the inferred table edge and the whole table being
+  rejected, and the same holds for a percentage written with a
+  space (`12.5 %`) and a spaced negative (`- 1,234.56`). The
+  column is rebuilt only when every rebuilt cell types as a
+  number, amount, percentage, or date, so a clipped
+  description column and a month and year with no day keep
+  the old behaviour. See the benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -504,7 +514,7 @@ slices above still gives mean cell F1 1.0000 on each. Known
 limits of the fix: an unknown three-letter code and a
 lowercase code are not read as currency, a headerless table
 keeps a split code column, and a clipped final column that is
-not currency amounts keeps the old behaviour. These slices
+not a typed value keeps the old behaviour. These slices
 are synthetic with fictional data; they locate failure modes
 and do not estimate accuracy on real documents.
 
@@ -538,6 +548,39 @@ keep the old behaviour, and a plain integer with a marker
 stays text in the workbook. These slices are synthetic with
 fictional data; they locate failure modes and do not
 estimate accuracy on real documents.
+
+A final-column dates slice
+(`benchmarks/final_column_dates.py`, 9 synthetic documents
+with day-first, month-first, and full-month spelled-out
+dates closing each row under a short header, mixed date
+formats, a four-column table, booktabs rules, percentages
+written with a space, spaced negative amounts, and one empty
+date cell, plus guards for a plain table, a ruled date
+table, dates in a middle column, slash dates, a month and
+year with no day, a clipped description column, and a prose
+page) measured the multi-word typed value the checks above
+still missed. The inferred table edge follows the narrow
+header, so the year of the date sat past that edge and the
+geometry gate rejected the whole table, or kept one date
+clipped mid-year when the other formats fit: mean cell F1
+0.1989 and 0 of 9 tables exact, with seven of the nine
+documents returning no table at all. The clipped final
+column repair built for currency amounts now accepts any
+typed value, a number, amount, percentage, or date, when at
+least one data line carries a word past the edge, at least
+two cells carry a mark of their type, and every rebuilt
+cell types, so a single clipped date among mixed formats
+also comes back whole: after the fix, all 9 documents
+return their tables clean, mean cell F1 1.0000, 9 of 9
+tables exact, every guard unchanged, and re-running the
+slices above still gives mean cell F1 1.0000 on each. Known
+limits of the fix: a month and year with no day, a clipped
+description column, and a clipped column of plain numbers
+with no mark of type keep the old behaviour, and slash
+dates stay text in the workbook because the reading order
+is ambiguous. These slices are synthetic with fictional
+data; they locate failure modes and do not estimate
+accuracy on real documents.
 
 ## Web service
 

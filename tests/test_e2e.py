@@ -1142,6 +1142,105 @@ check("product codes at full size are not markers",
       _pages[0].tables == [_product_code_rows],
       str(_pages[0].tables))
 
+print("== spelled-out dates in the final column ==")
+_day_first_rows = [
+    ["Event", "Qty", "Date"],
+    ["Launch", "10", "12 Jan 2026"],
+    ["Review", "3", "20 Feb 2026"],
+    ["Audit", "7", "5 Mar 2026"],
+    ["Close", "2", "28 Mar 2026"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_day_first_rows, colWidths=[110, 60, 110])]), max_pages=10)
+check("day-first dates clipped by a narrow header keep the table",
+      _pages[0].tables == [_day_first_rows], str(_pages[0].tables))
+
+_month_first_rows = [
+    ["Event", "Qty", "Date"],
+    ["Launch", "10", "Jan 12, 2026"],
+    ["Review", "3", "Feb 20, 2026"],
+    ["Audit", "7", "Mar 5, 2026"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_month_first_rows, colWidths=[110, 60, 110])]),
+    max_pages=10)
+check("month-first dates in the final column keep the table",
+      _pages[0].tables == [_month_first_rows], str(_pages[0].tables))
+
+_mixed_date_rows = [
+    ["Event", "Qty", "Date"],
+    ["Launch", "10", "2026-01-12"],
+    ["Review", "3", "20 Feb 2026"],
+    ["Audit", "7", "Mar 5, 2026"],
+    ["Close", "2", "2026-03-28"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_mixed_date_rows, colWidths=[110, 60, 110])]),
+    max_pages=10)
+check("one clipped date among mixed formats comes back whole",
+      _pages[0].tables == [_mixed_date_rows], str(_pages[0].tables))
+
+_empty_date_rows = [
+    ["Event", "Qty", "Date"],
+    ["Launch", "10", "12 Jan 2026"],
+    ["Review", "3", ""],
+    ["Audit", "7", "5 Mar 2026"],
+    ["Close", "2", "28 Mar 2026"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_empty_date_rows, colWidths=[110, 60, 110])]),
+    max_pages=10)
+check("final-column dates with one empty cell keep the table",
+      _pages[0].tables == [_empty_date_rows], str(_pages[0].tables))
+
+_percent_space_rows = [
+    ["Region", "Qty", "Share"],
+    ["North", "10", "12.5 %"],
+    ["South", "3", "38.1 %"],
+    ["East", "7", "40.0 %"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_percent_space_rows, colWidths=[110, 60, 90])]),
+    max_pages=10)
+check("percentages with a space in the final column keep the table",
+      _pages[0].tables == [_percent_space_rows],
+      str(_pages[0].tables))
+
+_spaced_negative_rows = [
+    ["Item", "Qty", "Net"],
+    ["Alpha", "10", "- 1,234.56"],
+    ["Beta", "3", "- 38.97"],
+    ["Gamma", "7", "- 70.00"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_spaced_negative_rows, colWidths=[110, 60, 110])]),
+    max_pages=10)
+check("spaced negatives in the final column keep the table",
+      _pages[0].tables == [_spaced_negative_rows],
+      str(_pages[0].tables))
+
+_month_year_rows = [
+    ["Item", "Qty", "Period"],
+    ["Alpha", "10", "Jan 2026"],
+    ["Beta", "3", "Feb 2026"],
+    ["Gamma", "7", "Mar 2026"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_month_year_rows, colWidths=[110, 60, 90])]), max_pages=10)
+check("month and year with no day is not repaired into a table",
+      _pages[0].tables == [], str(_pages[0].tables))
+
+_slash_date_rows = [
+    ["Event", "Qty", "Date"],
+    ["Launch", "10", "01/12/2026"],
+    ["Review", "3", "02/20/2026"],
+    ["Audit", "7", "03/05/2026"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_slash_date_rows, colWidths=[110, 60, 90])]), max_pages=10)
+check("slash dates in the final column stay as written",
+      _pages[0].tables == [_slash_date_rows], str(_pages[0].tables))
+
 print("== typed XLSX cells and formula guard ==")
 from datetime import date as _date  # noqa: E402
 

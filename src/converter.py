@@ -930,17 +930,25 @@ def _merge_currency_columns(rows: list) -> list:
 # amount word straddles or sits past that edge, and the
 # geometry gate reads the cut lines as prose and rejects the
 # whole table, or keeps a cell clipped mid-number ("Rs. 4" for
-# "Rs. 45.00"). The final column is rebuilt from the page
-# words only when the evidence agrees it is a clipped currency
-# column: at least two data lines carry a word past the edge,
-# every rebuilt data cell types as a currency amount or a
-# plain number, and the words of each amount sit close
-# together, the way one amount is set, not across a gutter
-# from a neighbouring column of prose. A clipped description
-# column and an unknown code keep the old behaviour, table
+# "Rs. 45.00"). A spelled-out date in the final column
+# ("12 Jan 2026" under a short "Date" header), a percentage
+# written with a space ("12.5 %"), and a spaced negative
+# ("- 1,234.56") fail the same way, because the value is more
+# than one word and the last word sits past the edge. The
+# final column is rebuilt from the page words only when the
+# evidence agrees it is a clipped typed column: at least one
+# data line carries a word past the edge, at least two data
+# cells carry a mark of their type (a currency code or
+# symbol, a month name, a percent sign, a footnote marker, or
+# a sign set apart from its number), every rebuilt data cell
+# types as a number, amount, percentage, or date, and the
+# words of each value sit close together, the way one value
+# is set, not across a gutter from a neighbouring column of
+# prose. A clipped description column, a month and year with
+# no day, and an unknown code keep the old behaviour, table
 # rejected or cell clipped, with the words in the page text.
-def _repair_clipped_currency(words: list, candidate, rows: list):
-    """Rows with a clipped final currency column rebuilt from
+def _repair_clipped_typed_column(words: list, candidate, rows: list):
+    """Rows with a clipped final typed column rebuilt from
     the page words, or None when the evidence does not agree."""
     if len(rows) < 3 or max(len(row) for row in rows) < 2:
         return None
@@ -987,13 +995,15 @@ def _repair_clipped_currency(words: list, candidate, rows: list):
         if any(word["x1"] > x1 + 0.5 for word in tail):
             clipped_lines += 1
         value, number_format = _typed_cell(joined)
-        if number_format is None or not isinstance(value, (int, float)):
+        if number_format is None or not isinstance(
+                value, (int, float, date)):
             return None
-        if any(ch.isalpha() or ch in "$€£¥₹" for ch in joined) \
+        if isinstance(value, date) or len(tail) >= 2 \
+                or any(ch.isalpha() or ch in "$€£¥₹%" for ch in joined) \
                 or _MARKER_SUFFIX.match(joined):
             amounts += 1
         rebuilt[index][-1] = joined
-    if clipped_lines < 2 or amounts < 2:
+    if clipped_lines < 1 or amounts < 2:
         return None
     return rebuilt
 
@@ -1077,14 +1087,15 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
             words, candidate,
             _merge_wrapped_rows(_clean_table(candidate.extract()))))
         cut_lines, total_lines = _cut_line_count(words, candidate)
-        # A final currency column clipped by the inferred edge
+        # A final typed column clipped by the inferred edge
         # cuts words on its data lines exactly the way sliced
-        # prose does. When the clipped-column evidence agrees,
-        # the rebuilt rows are the table and the cut lines are
-        # explained, so neither the shape gate nor the cut gate
-        # below sees the clipped reading.
-        if cut_lines >= 2:
-            repaired = _repair_clipped_currency(
+        # prose does, and even one clipped line leaves a cell
+        # cut mid-value. When the clipped-column evidence
+        # agrees, the rebuilt rows are the table and the cut
+        # lines are explained, so neither the shape gate nor
+        # the cut gate below sees the clipped reading.
+        if cut_lines >= 1:
+            repaired = _repair_clipped_typed_column(
                 words, candidate, cleaned)
             if repaired is not None and _looks_like_table(repaired):
                 cleaned = repaired
