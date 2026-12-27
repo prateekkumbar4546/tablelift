@@ -42,6 +42,7 @@ Heroku-style platforms; attach a persistent volume for `DATA_DIR` there too.
 | `STRIPE_WEBHOOK_SECRET` | billing | From the webhook endpoint `https://your-domain/billing/webhook` |
 | `AI_API_KEY` / `AI_MODEL` | scanned PDFs | Any OpenAI-compatible vision endpoint; feature is off without both |
 | `OPENAI_APPS_CHALLENGE_TOKEN` | plugin | Served at `/.well-known/openai-apps-challenge` |
+| `FREE_MONTHLY_PAGES`, `PRO_MONTHLY_PAGES` | optional | Page allowances (defaults 50 and 1,000) |
 | `MAX_UPLOAD_MB`, `RATE_LIMIT_*` | optional | Guardrail tuning |
 | `ANALYTICS_ENABLED` | optional | `0` disables privacy-safe JSON event logs |
 

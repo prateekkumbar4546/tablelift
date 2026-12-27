@@ -21,6 +21,16 @@ FREE_MAX_PAGES_PER_FILE = 10
 PRO_CONVERSIONS_PER_DAY = 500
 PRO_MAX_PAGES_PER_FILE = 200
 
+# Page-based monthly allowances are the pricing meter. The daily file
+# caps above stay as abuse guards, but they no longer define value:
+# file-only metering let a Pro account convert 500 files of 200 pages
+# a day (100,000 pages a day) for the same $9 as a 20-page account.
+# Free gets enough pages to judge real documents, Pro gets 20x that,
+# and the AI allowance below is a subset of the Pro page allowance.
+# All values are env-overridable so repricing is a config change.
+FREE_MONTHLY_PAGES = int(os.environ.get("FREE_MONTHLY_PAGES", "50"))
+PRO_MONTHLY_PAGES = int(os.environ.get("PRO_MONTHLY_PAGES", "1000"))
+
 # AI extraction (scanned PDFs): metered per calendar month, Pro-only by default.
 # Defaults implement the proposed "Pro stays $9, 200 AI pages/mo included" option;
 # all values are env-overridable so a different pricing choice is a config change.
@@ -51,6 +61,7 @@ class Account:
     is_pro: bool = False
     stripe_customer_id: str | None = None
     usage: dict = field(default_factory=dict)  # {"2026-10-02": 3}
+    page_usage: dict = field(default_factory=dict)  # {"2026-10": 42}
     ai_usage: dict = field(default_factory=dict)  # {"2026-10": included_pages_used}
     ai_overage: dict = field(default_factory=dict)  # {"2026-10": overage_pages_used}
 
@@ -91,6 +102,7 @@ def get_account(email: str) -> Account:
         is_pro=bool(raw.get("is_pro")),
         stripe_customer_id=raw.get("stripe_customer_id"),
         usage=raw.get("usage") or {},
+        page_usage=raw.get("page_usage") or {},
         ai_usage=raw.get("ai_usage") or {},
         ai_overage=raw.get("ai_overage") or {},
     )
@@ -134,21 +146,54 @@ def check_quota(email: str, n_pages: int) -> Account:
             f"Try again tomorrow."
         )
 
+    monthly_cap = monthly_page_cap(acct)
+    pages_used = int((acct.page_usage or {}).get(_month_key(), 0))
+    if pages_used + n_pages > monthly_cap:
+        plan = "Pro" if acct.is_pro else "Free"
+        remaining = max(monthly_cap - pages_used, 0)
+        raise QuotaExceededError(
+            f"Monthly page allowance reached ({pages_used}/{monthly_cap} pages "
+            f"on the {plan} plan, {remaining} left). This file has {n_pages} "
+            f"pages. The allowance resets on the 1st."
+        )
+
     return acct
 
 
-def record_conversion(email: str) -> Account:
+def record_conversion(email: str, n_pages: int = 1) -> Account:
+    """Record one successful conversion and the pages it consumed."""
     acct = get_account(email)
     today = date.today().isoformat()
     acct.usage[today] = int(acct.usage.get(today, 0)) + 1
+    month = _month_key()
+    acct.page_usage[month] = (
+        int((acct.page_usage or {}).get(month, 0)) + max(int(n_pages), 0)
+    )
     _persist(acct)
     return acct
+
+
+def monthly_page_cap(acct: Account) -> int:
+    """Monthly page allowance for the account's tier."""
+    return PRO_MONTHLY_PAGES if acct.is_pro else FREE_MONTHLY_PAGES
+
+
+def page_status(email: str) -> dict:
+    """Monthly page metering snapshot for display (e.g. /billing/status)."""
+    acct = get_account(email)
+    cap = monthly_page_cap(acct)
+    used = int((acct.page_usage or {}).get(_month_key(), 0))
+    return {
+        "pages_per_month": cap,
+        "pages_used_this_month": used,
+        "pages_remaining_this_month": max(cap - used, 0),
+    }
 
 
 def check_and_record(email: str, n_pages: int) -> Account:
     """Legacy combined check+record (kept for compatibility)."""
     check_quota(email, n_pages)
-    return record_conversion(email)
+    return record_conversion(email, n_pages)
 
 
 def remaining_today(email: str) -> tuple[int, int]:

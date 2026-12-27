@@ -196,7 +196,10 @@ async def convert(
     x_account_email: str | None = Header(None, alias="X-Account-Email"),
     output_format: str = Query("xlsx", pattern="^(xlsx|csv|tsv|json)$"),
 ):
-    """Upload a PDF, get back a spreadsheet. Free tier: 5/day, 10 pages/file."""
+    """Upload a PDF, get back a spreadsheet.
+
+    Free tier: 50 pages/month, 5 files/day, 10 pages/file.
+    """
     user_email = _resolve_email(x_account_email, email)
     _require_auth(request, user_email)
 
@@ -253,7 +256,7 @@ async def convert(
         raise HTTPException(status_code=500, detail="Conversion failed. Please try a different file.")
 
     # Success only past this point: now record quota + analytics.
-    accounts.record_conversion(user_email)
+    accounts.record_conversion(user_email, pages)
     analytics.track("conversion_completed", user_email, pages=pages,
                     tables=tables, format=ext, ai=ai_used,
                     plan="pro" if acct.is_pro else "free")
@@ -317,12 +320,15 @@ async def join_waitlist(request: Request):
     body = await request.json()
     email = (body.get("email") or "").strip()
     source = (body.get("source") or "landing").strip()
+    pages_per_month = (body.get("pages_per_month") or "unknown").strip()
     try:
-        result = waitlist.join(email, source=source)
+        result = waitlist.join(email, source=source,
+                               pages_per_month=pages_per_month)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if not result["already"]:
-        analytics.track("waitlist_joined", email, source=source[:40])
+        analytics.track("waitlist_joined", email, source=source[:40],
+                        pages_per_month=pages_per_month)
     return result
 
 
@@ -376,5 +382,6 @@ def billing_status(request: Request, email: str = Query(...)):
         "max_pages_per_file": page_cap,
         "ai_configured": ai_extractor.ai_enabled(),
     }
+    status.update(accounts.page_status(email))
     status.update(accounts.ai_status(email))
     return status

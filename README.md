@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 151/151 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 160/160 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -441,10 +441,28 @@ header) and `?output_format=xlsx|csv|tsv|json`.
 
 |                | Free | Pro ($9/mo) |
 |---|---|---|
-| Conversions/day | 5 | 500 |
+| Pages/month | 50 | 1,000 |
+| Files/day (abuse guard) | 5 | 500 |
 | Max pages/file  | 10 | 200 |
 | Formats | xlsx, csv, tsv, json | xlsx, csv, tsv, json |
 | AI extraction (scanned PDFs) |, | 200 pages/month included |
+
+Pricing meters pages, not files, because extraction work scales with
+pages: a 2-page invoice and a 200-page report are not the same job.
+File-only metering let Free reach 1,500 pages a month (5 files a day at
+10 pages, for 30 days), enough that a steady freelancer never needed
+Pro, and let Pro reach 3,000,000 pages a month in the worst case.
+`benchmarks/pricing_pages.py` runs synthetic account archetypes against
+both meters: the page allowances keep an occasional user free, put a
+300-page freelancer and an 800-page bookkeeper on Pro, and cap the
+worst case at 1,000 pages. That is a metering check on invented
+archetypes, not a demand forecast; there is no hosted instance and no
+paying user yet, so revenue is $0. Allowances are env-configurable
+(`FREE_MONTHLY_PAGES`, `PRO_MONTHLY_PAGES`), a file that would exceed
+the remaining allowance is refused whole, and failed conversions burn
+no pages. The waitlist asks expected monthly volume in the same page
+units, so launch demand can be counted against these allowances before
+any price is charged.
 
 The ChatGPT plugin is free to use within the free tier; recurring revenue
 comes from the **Pro subscription ($9/mo)** billed on the website via
@@ -466,6 +484,8 @@ them, vision models can misread digits.
 
 Metering (all env-configurable, no code changes to reprice):
 
+- Scanned pages count toward both the monthly page allowance above
+  and the AI allowance below, so the AI path cannot bypass the meter.
 - Included monthly AI pages: `AI_PRO_MONTHLY_PAGES` (default 200),
   `AI_FREE_MONTHLY_PAGES` (default 0).
 - Overage: `AI_OVERAGE_MODE=block` (default) refuses pages past the
@@ -477,7 +497,9 @@ Metering (all env-configurable, no code changes to reprice):
 - Per-file hard cap: `AI_MAX_PAGES_PER_FILE` (default 25).
 
 Cost reality check: ~$0.01/page at current hosted vision pricing. At the
-default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
+default metering, 200 included pages cost ~$2 of the $9 Pro subscription,
+before hosting, payment fees, and support. At the full 1,000-page
+allowance that is $0.009 of revenue per page.
 
 ## Limitations (read before deploying)
 
@@ -533,14 +555,15 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 151 checks: health, convert xlsx/csv/tsv/json,
+.venv/bin/python tests/test_e2e.py        # 160 checks: health, convert xlsx/csv/tsv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked,
                                           # side-by-side, prose-beside and
                                           # wrapped-cell layouts + guards,
                                           # rotated pages, shaded rows,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
-                                          # landing page, billing 503 without keys, Pro waitlist join/dedup/validation, MCP tool,
+                                          # monthly page allowance,
+                                          # landing page, billing 503 without keys, Pro waitlist join/dedup/volume bucket, MCP tool,
                                           # AI extraction path (mocked vision model),
                                           # signed account tokens, production surface
 ```

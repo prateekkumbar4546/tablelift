@@ -9,8 +9,8 @@ it into Excel, a spreadsheet, CSV, or otherwise extract its tables.
    If not, ask them to upload the PDF.
 2. Call the `pdf_to_excel` tool with:
    - `pdf_base64`: the file content, base64-encoded
-   - `email`: ask the user for their email address once (it powers their free
-     quota: 5 conversions/day). Reuse it within the conversation.
+   - `email`: ask the user for their email address once (it powers their
+     usage quota). Reuse it within the conversation.
    - `output_format`: "xlsx" unless they ask for CSV or JSON.
 3. Return the resulting file to the user with a one-line summary
    (pages converted, tables extracted) using the tool's `message` field.

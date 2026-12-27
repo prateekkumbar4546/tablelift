@@ -112,10 +112,34 @@ for i in range(5):
 r = post_convert(f"{FIX}/invoice.pdf", email=qemail)
 check("6th conversion rejected", r.status_code == 429, f"status={r.status_code}")
 
+print("== monthly page allowance (page-based pricing) ==")
+from src import accounts as _accounts  # noqa: E402
+st = client.get("/billing/status", params={"email": qemail}).json()
+check("page status counts pages, not files",
+      st["pages_per_month"] == 50 and st["pages_used_this_month"] == 10
+      and st["pages_remaining_this_month"] == 40, str(st))
+_accounts.FREE_MONTHLY_PAGES = 3
+try:
+    r = post_convert(f"{FIX}/invoice.pdf", email="pages@example.com")
+    check("file within page allowance allowed", r.status_code == 200)
+    r = post_convert(f"{FIX}/invoice.pdf", email="pages@example.com")
+    check("file over page allowance rejected", r.status_code == 429
+          and "Monthly page allowance" in r.json()["detail"],
+          f"status={r.status_code}")
+    st = client.get("/billing/status",
+                    params={"email": "pages@example.com"}).json()
+    check("rejected file burns no pages",
+          st["pages_used_this_month"] == 2
+          and st["pages_remaining_this_month"] == 1, str(st))
+finally:
+    _accounts.FREE_MONTHLY_PAGES = 50
+
 print("== landing page ==")
 r = client.get("/")
 check("landing 200", r.status_code == 200)
 check("landing has pricing", "Pro" in r.text and "$9" in r.text)
+check("landing prices by pages", "50 pages per month" in r.text
+      and "1,000 pages per month" in r.text)
 check("landing has checkout button", "upgradeBtn" in r.text)
 
 print("== billing without keys -> 503 ==")
@@ -132,6 +156,19 @@ check("waitlist rejects invalid email", r.status_code == 400, f"status={r.status
 r = client.post("/waitlist", json={"email": "second@example.com"})
 check("waitlist second position", r.json().get("position") == 2, r.text)
 check("landing offers waitlist fallback", "waitlistNote" in client.get("/").text)
+r = client.post("/waitlist", json={"email": "third@example.com",
+                                   "source": "pricing",
+                                   "pages_per_month": "200-1000"})
+check("waitlist volume bucket join", r.status_code == 200
+      and r.json().get("position") == 3, r.text)
+r = client.post("/waitlist", json={"email": "fourth@example.com",
+                                   "pages_per_month": "lots"})
+check("waitlist rejects unknown volume bucket", r.status_code == 400,
+      f"status={r.status_code}")
+from src import waitlist as _waitlist  # noqa: E402
+check("waitlist demand counted by bucket",
+      _waitlist.count_by_pages_bucket()["200-1000"] == 1
+      and _waitlist.count_by_pages_bucket()["unknown"] == 2)
 
 print("== MCP tool ==")
 with open(f"{FIX}/invoice.pdf", "rb") as fh:
@@ -252,7 +289,7 @@ check("healthz", client.get("/healthz").json().get("ok") is True)
 ready = client.get("/readyz")
 check("readyz 200", ready.status_code == 200 and ready.json()["storage_writable"] is True)
 check("privacy page", "Uploaded files" in client.get("/privacy").text)
-check("terms page", "500 conversions/day" in client.get("/terms").text)
+check("terms page", "1,000 pages per month" in client.get("/terms").text)
 check("sitemap", "/privacy" in client.get("/sitemap.xml").text)
 check("security headers", client.get("/healthz").headers.get("X-Content-Type-Options") == "nosniff")
 
@@ -260,6 +297,8 @@ print("== failed conversions do not burn quota ==")
 before = client.get("/billing/status", params={"email": "scan@example.com"}).json()
 check("scanned attempt left quota intact", before["conversions_remaining_today"] == 5,
       str(before["conversions_remaining_today"]))
+check("scanned attempt burned no pages", before["pages_used_this_month"] == 0,
+      str(before["pages_used_this_month"]))
 
 print("== signed account tokens ==")
 os.environ["AUTH_SECRET"] = "test-secret-for-unit-checks"

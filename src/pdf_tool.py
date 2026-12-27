@@ -91,7 +91,7 @@ def pdf_to_excel(pdf_base64: str, email: str, output_format: str = "xlsx") -> di
     except Exception:  # never leak a traceback into the chat
         return {"error": "Something went wrong converting that PDF. Please try a different file."}
 
-    accounts.record_conversion(email)
+    accounts.record_conversion(email, pages)
     result = {
         "filename": f"tablelift.{ext}",
         "content_base64": base64.b64encode(file_bytes).decode("ascii"),
