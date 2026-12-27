@@ -802,6 +802,56 @@ check("shape gate accepts long cells with numeric columns",
           ["Widget B", "Compact model with spare parts", "3", "$38.97"],
       ]))
 
+print("== shaded rows (alternating row shading, no ruling lines) ==")
+_shaded_rows = [
+    ["Item", "Qty", "Total"],
+    ["Widget A", "10", "$45.00"],
+    ["Widget B", "3", "$38.97"],
+    ["Service fee", "1", "$25.00"],
+    ["Gadget", "7", "$70.00"],
+    ["Cable", "12", "$60.00"],
+]
+for _label, _style in [
+        ("shaded body rows keep columns and the plain header",
+         _TableStyle([("ROWBACKGROUNDS", (0, 1), (-1, -1),
+                       [_colors.white, _colors.lightgrey])])),
+        ("shaded rows from the header keep columns",
+         _TableStyle([("ROWBACKGROUNDS", (0, 0), (-1, -1),
+                       [_colors.lightgrey, _colors.white])]))]:
+    _pages = extract_pages(_make_pdf([
+        _Table(_shaded_rows, colWidths=[160, 60, 80], style=_style)]),
+        max_pages=10)
+    check(_label, _pages[0].tables == [_shaded_rows],
+          str(_pages[0].tables))
+
+_pages = extract_pages(_make_pdf([
+    _Paragraph("Quarterly items by region and channel",
+               _sheet["BodyText"]),
+    _Spacer(1, 12),
+    _Table(_shaded_rows, colWidths=[160, 60, 80], style=_TableStyle([
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1),
+         [_colors.white, _colors.lightgrey])]))]), max_pages=10)
+check("caption above a shaded table stays out of it",
+      _pages[0].tables == [_shaded_rows], str(_pages[0].tables))
+
+_list_rows = [["Widget A"], ["Widget B"], ["Service fee"],
+              ["Gadget"], ["Cable"]]
+_pages = extract_pages(_make_pdf([
+    _Table(_list_rows, colWidths=[200], style=_TableStyle([
+        ("ROWBACKGROUNDS", (0, 0), (-1, -1),
+         [_colors.white, _colors.lightgrey])]))]), max_pages=10)
+check("one-column shaded list stays one column",
+      _pages[0].tables == [_list_rows], str(_pages[0].tables))
+
+_pages = extract_pages(_make_pdf([
+    _Table([["Item"]] + _list_rows, colWidths=[200],
+           style=_TableStyle([
+               ("GRID", (0, 0), (-1, -1), 0.5, _colors.black)]))]),
+    max_pages=10)
+check("one-column ruled list stays one column",
+      _pages[0].tables == [[["Item"]] + _list_rows],
+      str(_pages[0].tables))
+
 print("== typed XLSX cells and formula guard ==")
 from datetime import date as _date  # noqa: E402
 

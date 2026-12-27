@@ -737,6 +737,91 @@ def _borderless_beside_ruled(page, ruled_bboxes: list) -> list:
     return found
 
 
+# Alternating row shading is drawn as one filled rectangle per
+# row, and the line-based strategy reads the rectangle edges as
+# ruling lines: horizontal edges form the rows, but no vertical
+# edge separates the columns, so a shaded table arrives as one
+# column of whole lines ("Widget A 10 $45.00") and an unshaded
+# header above the rectangle stack is lost. A genuine one-column
+# ruled list looks the same to the line strategy, so a
+# single-column ruled table is only replaced when the text
+# strategy reads the same region as a multi-column table under
+# the usual shape and geometry gates, covering at least as many
+# rows, without sweeping in a neighbouring ruled table. The
+# text reading also recovers the unshaded header, because it
+# reads the page rather than the rectangle stack. A shaded
+# table whose text reading fails the gates, for example one
+# with mostly long sentence cells, keeps the single-column
+# reading with every word preserved.
+def _reread_shaded_rows(page, ruled: list) -> list:
+    """Replace single-column ruled tables that are really shaded
+    multi-column tables with their text-strategy reading."""
+    degenerate = [index for index, (_, rows) in enumerate(ruled)
+                  if len(rows) >= 2
+                  and max(len(row) for row in rows) == 1]
+    if not degenerate:
+        return ruled
+    candidates = [candidate
+                  for candidate in _text_strategy_candidates(page)
+                  if max(len(row) for row in candidate[1]) >= 2]
+    if not candidates:
+        return ruled
+
+    def overlap_area(a, b):
+        width = min(a[2], b[2]) - max(a[0], b[0])
+        height = min(a[3], b[3]) - max(a[1], b[1])
+        return width * height if width > 0 and height > 0 else 0.0
+
+    solid = [bbox for index, (bbox, _) in enumerate(ruled)
+             if index not in degenerate]
+    replaced = {}
+    used = set()
+    for index in degenerate:
+        bbox, rows = ruled[index]
+        area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+        best = None
+        for cand_index, (cand_bbox, cand_rows) in enumerate(candidates):
+            if cand_index in used or len(cand_rows) < len(rows):
+                continue
+            # The reading must cover most of the rectangle stack,
+            # and must not reach into a real ruled table beside
+            # or below it, which would merge two tables into one.
+            if overlap_area(bbox, cand_bbox) < 0.5 * area:
+                continue
+            if any(overlap_area(cand_bbox, other)
+                   > 0.1 * min((cand_bbox[2] - cand_bbox[0])
+                               * (cand_bbox[3] - cand_bbox[1]),
+                               (other[2] - other[0])
+                               * (other[3] - other[1]))
+                   for other in solid):
+                continue
+            score = overlap_area(bbox, cand_bbox)
+            if best is None or score > best[0]:
+                best = (score, cand_index)
+        if best is not None:
+            used.add(best[1])
+            cand_bbox, cand_rows = candidates[best[1]]
+            # The rectangle stack anchors the reading: its first
+            # whole line is either the header or the first data
+            # row, so at most one row above the matching line
+            # belongs to the table. Anything higher is a caption
+            # the text strategy swept in, and it stays in the
+            # page text instead. No match, for example when a
+            # wrapped cell rejoined differently, keeps the
+            # reading whole.
+            def joined(row):
+                return " ".join(" ".join(row).split()).lower()
+
+            first_line = joined(rows[0])
+            for pos, cand_row in enumerate(cand_rows):
+                if joined(cand_row) == first_line:
+                    cand_rows = cand_rows[max(0, pos - 1):]
+                    break
+            replaced[index] = (cand_bbox, cand_rows)
+    return [replaced.get(index, item)
+            for index, item in enumerate(ruled)]
+
+
 def _is_password_error(exc: BaseException) -> bool:
     """True if pdfminer rejected the PDF for a missing or wrong password.
 
@@ -1048,6 +1133,9 @@ def _extract_open_pdf(pdf) -> list[PageResult]:
             if cleaned:
                 ruled.append((candidate.bbox, cleaned))
         if ruled and text.strip():
+            # Row shading reads as a single-column ruled table;
+            # recover the columns before looking beside it.
+            ruled = _reread_shaded_rows(page, ruled)
             # A borderless table can share the page with a ruled
             # one. Checking only when no ruled table exists used
             # to drop it silently, so look in the regions outside

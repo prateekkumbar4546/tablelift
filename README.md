@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 146/146 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 151/151 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -174,6 +174,14 @@ text, one line per row, so nothing is silently dropped.
   coming back as fragments and reversed strings. Pages that
   already read correctly are left untouched. See the benchmark
   notes below.
+- **Shaded rows:** a table styled with alternating row shading
+  and no ruling lines is read as a table with its columns and
+  header intact, instead of one column of whole lines. The
+  shading rectangles look like ruling lines to a line-based
+  reader, horizontal edges with no verticals, so the region is
+  re-read by word position under the same gates as a borderless
+  table, and a genuine one-column list, ruled or shaded, stays
+  one column. See the benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -383,6 +391,34 @@ be cut short by the inferred column boundary. These slices are
 synthetic with fictional data; they locate failure modes and do
 not estimate accuracy on real documents.
 
+A shaded-rows slice (`benchmarks/shaded_rows.py`, 8 synthetic
+documents with alternating row shading and no ruling lines,
+shading from the header or the body, under a caption, with
+right-aligned numbers, four columns, a totals row, two shaded
+tables stacked, and a shaded table above a borderless one, plus
+guards for one-column ruled and shaded lists, a ruled grid,
+booktabs rules, a shaded header alone, a fully shaded table,
+and a prose page) measured a silent collapse. Row shading is
+drawn as one filled rectangle per row, and the line-based
+strategy reads the rectangle edges as ruling lines: rows form,
+columns do not, so the table arrived as a single column of
+whole lines and an unshaded header was lost entirely, mean
+cell F1 0.0708 and 1 of 10 tables exact, the one exact table
+being the borderless neighbour. A single-column ruled table is
+now re-read by word position and only replaced when that
+reading passes the borderless gates, covers at least as many
+rows, and does not reach into a neighbouring ruled table, with
+the rectangle stack anchoring which row is the header so a
+caption above stays out: after the fix, all 8 documents return
+their tables clean, mean cell F1 1.0000, 10 of 10 tables exact,
+every guard unchanged, and re-running the slices above still
+gives mean cell F1 1.0000 on each. Known limits of the fix: a
+shaded table whose text reading fails the borderless gates,
+for example one with mostly long sentence cells, keeps the
+single-column reading with every word preserved. These slices
+are synthetic with fictional data; they locate failure modes
+and do not estimate accuracy on real documents.
+
 ## Web service
 
 ```bash
@@ -497,12 +533,12 @@ default metering, 200 included pages cost ~$2 of the $9 Pro subscription.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 146 checks: health, convert xlsx/csv/tsv/json,
+.venv/bin/python tests/test_e2e.py        # 151 checks: health, convert xlsx/csv/tsv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked,
                                           # side-by-side, prose-beside and
                                           # wrapped-cell layouts + guards,
-                                          # rotated pages,
+                                          # rotated pages, shaded rows,
                                           # scanned-PDF 422, 5/day quota -> 429 on 6th,
                                           # landing page, billing 503 without keys, Pro waitlist join/dedup/validation, MCP tool,
                                           # AI extraction path (mocked vision model),
