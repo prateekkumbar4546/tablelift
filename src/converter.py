@@ -1257,6 +1257,79 @@ def _phone_number(text: str) -> bool:
     return False
 
 
+# A coordinate pair is a latitude and a longitude, in
+# that order: "40.7128, -74.0060", "40.7128 N, 74.0060 W",
+# "40° 42.768' N, 74° 0.372' W", or the degrees, minutes,
+# and seconds form "40° 42' 46\" N, 74° 0' 22\" W", the
+# position a site list, survey report, or asset register
+# prints. It is two values, not one number, so it stays
+# text in the workbook: typing either half alone would
+# drop the other. Only a whole pair counts, with the
+# latitude within 90 degrees and the longitude within
+# 180, so an out-of-range latitude ("140.7128, -74.0060")
+# is never read as a position. Signed decimal degrees
+# need at least two decimal places, so a plain pair of
+# whole numbers ("40, 74") and a one-decimal pair stay
+# out, and the space-separated form needs a sign on one
+# half, because two unsigned decimals side by side are
+# two measurements as often as a position. Hemisphere
+# letters make the decimal places unambiguous, so that
+# form allows fewer. Minutes and seconds stay under 60,
+# and decimal minutes never carry seconds as well.
+# The pair is read latitude first, the order these
+# tables print; a longitude-first pair whose first value
+# sits within 90 degrees cannot be told apart from a
+# latitude-first one, and the cell text is kept verbatim
+# either way, so nothing is moved. A signed degrees-
+# minutes-seconds pair with no hemisphere letters stays
+# out.
+_COORD_DECIMAL = r"[+-]?\d{1,3}\.\d{2,}"
+_COORD_SIGNED = re.compile(
+    rf"({_COORD_DECIMAL})°?\s*(,|\s)\s*({_COORD_DECIMAL})°?")
+_COORD_HEMISPHERE = re.compile(
+    r"(\d{1,3}(?:\.\d+)?)°?\s*([NS]),?\s+"
+    r"(\d{1,3}(?:\.\d+)?)°?\s*([EW])", re.IGNORECASE)
+_COORD_DMS = re.compile(
+    r"(\d{1,3})°\s*(\d{1,2}(?:\.\d+)?)['′]\s*"
+    r"(?:(\d{1,2}(?:\.\d+)?)[\"″]\s*)?([NS]),?\s+"
+    r"(\d{1,3})°\s*(\d{1,2}(?:\.\d+)?)['′]\s*"
+    r"(?:(\d{1,2}(?:\.\d+)?)[\"″]\s*)?([EW])", re.IGNORECASE)
+
+
+def _coordinate_pair(text: str) -> bool:
+    """True when text is a whole latitude and longitude pair."""
+    stripped = text.strip()
+    match = _COORD_SIGNED.fullmatch(stripped)
+    if match:
+        latitude, separator, longitude = match.groups()
+        if separator != "," and not (
+                latitude[0] in "+-" or longitude[0] in "+-"):
+            return False
+        return abs(float(latitude)) <= 90 \
+            and abs(float(longitude)) <= 180
+    match = _COORD_HEMISPHERE.fullmatch(stripped)
+    if match:
+        return float(match.group(1)) <= 90 \
+            and float(match.group(3)) <= 180
+    match = _COORD_DMS.fullmatch(stripped)
+    if match:
+        for degrees, minutes, seconds, limit in (
+                (match.group(1), match.group(2),
+                 match.group(3), 90),
+                (match.group(5), match.group(6),
+                 match.group(7), 180)):
+            if int(degrees) > limit or float(minutes) >= 60:
+                return False
+            if seconds is not None and (
+                    float(seconds) >= 60 or "." in minutes):
+                return False
+            if int(degrees) == limit and (
+                    float(minutes) or float(seconds or 0)):
+                return False
+        return True
+    return False
+
+
 def _joined_compound(cells: list):
     """Cells joined into one compound value, or None.
 
@@ -1269,7 +1342,8 @@ def _joined_compound(cells: list):
     join "8 kg - 12 kg" is a value the document wrote. A
     tight join is accepted only when the result types as
     a range, a value with a tolerance, a dimension, a
-    phone number, a measurement, or a clock time, so it
+    phone number, a coordinate pair, a measurement, or a
+    clock time, so it
     cannot glue two real columns into a word neither of
     them held. A phone number aligned group by group can
     also land with a boundary through a group
@@ -1286,6 +1360,7 @@ def _joined_compound(cells: list):
         if _typed_range(joined) or _typed_plus_minus(joined) \
                 or _typed_dimensions(joined) \
                 or _phone_number(joined) \
+                or _coordinate_pair(joined) \
                 or _unit_value(joined) \
                 or isinstance(_typed_cell(joined)[0], clock_time):
             return joined
@@ -1312,18 +1387,20 @@ def _merge_compound_columns(rows: list) -> list:
     beside "cm", seven columns for a three-sided size) or
     a phone number is aligned group by group ("415"
     beside "555" beside "0132", "+33 1 42" beside "68"
-    beside "53" beside "00").
-    The columns are rejoined only when
-    the first header is the only labelled one and at least
-    two data rows join into a range, a value with a
-    tolerance, a dimension, a phone number, a clock time,
-    or a measurement, with every other row empty or a
-    single typed value, so a labelled
-    pair of bound columns, a labelled mean and error pair,
-    a meridiem or unit column with its own header, a
-    labelled area code column, and an
-    unlabelled column of negatives or tight tolerances keep
-    their shape.
+    beside "53" beside "00"), or a coordinate pair is
+    aligned token by token ("40.7128" beside "N," beside
+    "74.0060" beside "W").
+    The columns are rejoined only when the first header is
+    the only labelled one and at least two data rows join
+    into a range, a value with a tolerance, a dimension, a
+    phone number, a coordinate pair, a clock time, or a
+    measurement, with every other row empty or a single
+    typed value, so a labelled pair of bound columns, a
+    labelled mean and error pair, a meridiem or unit
+    column with its own header, a labelled area code
+    column, labelled latitude and longitude columns, and
+    an unlabelled column of negatives or tight tolerances
+    keep their shape.
     """
     rows = [list(row) for row in rows]
     while len(rows) >= 3 and len({len(row) for row in rows}) == 1:
@@ -1345,20 +1422,25 @@ def _merge_compound_columns(rows: list) -> list:
                                row[column:column + width] if cell) <= 1
                         for row in rows[1:]):
                     continue
-                # A phone number aligned group by group has
-                # no separator column, so a wide split also
-                # counts when every data row joins into a
-                # whole phone number, or is empty or a
-                # single cell, the same evidence the merge
-                # below then requires of two rows.
-                phone_split = width >= 4 and all(
-                    _phone_number(_joined_compound([
+                # A phone number aligned group by group and
+                # a coordinate pair aligned token by token
+                # have no separator column, so a wide split
+                # also counts when every data row joins into
+                # a whole phone number or coordinate pair,
+                # or is empty or a single cell, the same
+                # evidence the merge below then requires of
+                # two rows.
+                wide_split = width >= 4 and all(
+                    (_phone_number(_joined_compound([
                         cell for cell in
                         row[column:column + width] if cell]) or "")
+                     or _coordinate_pair(_joined_compound([
+                        cell for cell in
+                        row[column:column + width] if cell]) or ""))
                     or sum(1 for cell in
                            row[column:column + width] if cell) <= 1
                     for row in rows[1:])
-                if width == 4 and not phone_split and not any(
+                if width == 4 and not wide_split and not any(
                         all(row[column + offset] in
                             ("",) + _SEPARATOR_TOKENS
                             for row in rows[1:])
@@ -1372,8 +1454,9 @@ def _merge_compound_columns(rows: list) -> list:
                 # interior column must hold the separator
                 # itself in at least two rows and nothing
                 # else in any row, unless it is a phone
-                # number aligned group by group.
-                if width >= 5 and not phone_split and not any(
+                # number or coordinate pair aligned token
+                # by token.
+                if width >= 5 and not wide_split and not any(
                         all(row[column + offset] in
                             ("", "x", "X", "\u00d7")
                             for row in rows[1:])
@@ -1400,6 +1483,7 @@ def _merge_compound_columns(rows: list) -> list:
                             or _range_endpoint(cells[0]) is not None
                             or _typed_dimensions(cells[0])
                             or _phone_number(cells[0])
+                            or _coordinate_pair(cells[0])
                             or _typed_plus_minus(cells[0])):
                         joined_rows.append(cells[0])
                     else:
@@ -1437,7 +1521,10 @@ def _merge_compound_columns(rows: list) -> list:
 # ("12.5 kg" under a short "Wt" header, clipped to "12.5 k"
 # or dropped to a bare "12.5"), and a phone number
 # ("(415) 555-0132" under a short "Phone" header, clipped
-# mid-number or losing the whole table) fail the same way,
+# mid-number or losing the whole table), and a coordinate
+# pair ("40.7128 N, 74.0060 W" under a short "Coords"
+# header, losing the hemisphere letter past the edge)
+# fail the same way,
 # because the value is more than one word and the last
 # word sits past the edge. The final column is rebuilt
 # from the page words only when the
@@ -1519,16 +1606,18 @@ def _repair_clipped_typed_column(words: list, candidate, rows: list):
             if number_format is None or not isinstance(
                     value, (int, float, date, clock_time)):
                 # A range, a value with a tolerance, a
-                # dimension, and a phone number are not
-                # typed values, but typed values and a
-                # separator, or the fixed grouping of a
-                # phone number, are the same evidence the
+                # dimension, a phone number, and a
+                # coordinate pair are not typed values, but
+                # typed values and a separator, or the
+                # fixed grouping of a phone number or a
+                # coordinate pair, are the same evidence the
                 # typed check is looking for: the rebuilt
                 # cell is one value the document wrote,
                 # not prose.
                 if not (_typed_range(joined)
                         or _typed_dimensions(joined)
                         or _phone_number(joined)
+                        or _coordinate_pair(joined)
                         or _typed_plus_minus(joined)):
                     return None
                 amounts += 1

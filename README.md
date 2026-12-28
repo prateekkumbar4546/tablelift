@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 240/240 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 246/246 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -305,6 +305,19 @@ text, one line per row, so nothing is silently dropped.
   as a phone number. The cell stays text in the workbook
   because it is an identifier, not a quantity. See the
   benchmark notes below.
+- **Coordinates:** a latitude and longitude pair such as
+  `40.7128, -74.0060`, `40.7128 N, 74.0060 W`, or
+  `40° 42' 46" N, 74° 0' 22" W` closing a row under a
+  short header stays one cell, instead of the second half
+  running past the inferred table edge and arriving
+  clipped, split into columns of its own under empty
+  headers, or losing the hemisphere letter. A pair
+  aligned token by token rejoins into one cell, while
+  labelled latitude and longitude columns stay separate,
+  and a plain pair of whole numbers or an out-of-range
+  latitude is never read as a position. The cell stays
+  text in the workbook because it is two values, not one
+  number. See the benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -881,6 +894,47 @@ in the workbook because it is an identifier, not a
 quantity. These slices are synthetic with fictional
 data; they locate failure modes and do not estimate
 accuracy on real documents.
+
+A coordinates slice (`benchmarks/coordinates.py`, 17
+synthetic documents with signed, two-decimal,
+plus-signed, and space-separated decimal degrees,
+hemisphere letters, degree marks, degrees minutes
+seconds in spaced and tight forms, decimal minutes, and
+mixed formats in the final column, signed and hemisphere
+pairs in a middle column, each half and each token in a
+column of its own, one empty cell, a four-column table,
+and booktabs rules, plus guards for a plain table, a
+ruled coordinate table, labelled latitude and longitude
+columns, a plain pair of whole numbers, an out-of-range
+latitude, a clipped description column, and a prose
+page) measured the position the checks above still
+missed. The second half is extra tokens, so in the
+final column it ran past the inferred edge and arrived
+clipped or split into columns under empty headers, the
+hemisphere letter was dropped, one document lost its
+table entirely, and a pair aligned token by token
+arrived as four columns: mean cell F1 0.7062 and 3 of
+17 tables exact. A coordinate pair is now a latitude
+and a longitude in that order, as signed decimal
+degrees with at least two decimal places, decimal
+degrees with hemisphere letters, decimal minutes, or
+degrees, minutes, and seconds, with the latitude
+within 90 degrees and the longitude within 180; split
+columns rejoin when the first header is the only
+labelled one, and the clipped final column repair
+rebuilds the whole pair from the page words: after the
+fix, all 17 documents return their tables clean, mean
+cell F1 1.0000, 17 of 17 tables exact, every guard
+unchanged, and re-running the slices above still gives
+mean cell F1 1.0000 on each. Known limits of the fix: a
+plain pair of whole numbers, a one-decimal signed pair,
+an out-of-range latitude, and a signed degrees-minutes-
+seconds pair with no hemisphere letters keep the old
+behaviour, the pair is read latitude first, and the
+cell stays text in the workbook because it is two
+values, not one number. These slices are synthetic with
+fictional data; they locate failure modes and do not
+estimate accuracy on real documents.
 
 ## Web service
 

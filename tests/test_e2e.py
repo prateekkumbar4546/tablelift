@@ -1995,4 +1995,93 @@ check("xlsx phone numbers and references stay text",
       and _pws["D2"].value == "415 555"
       and _pws["D3"].value == "555-0132")
 
+print("== coordinates ==")
+_decimal_final_rows = [
+    ["Name", "Qty", "Coords"],
+    ["Alpha", "10", "40.7128, -74.0060"],
+    ["Beta", "3", "34.0522, -118.2437"],
+    ["Gamma", "7", "-33.8688, 151.2093"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_decimal_final_rows, colWidths=[110, 60, 90])]),
+    max_pages=10)
+check("decimal coordinates in the final column are not split",
+      _pages[0].tables == [_decimal_final_rows],
+      str(_pages[0].tables))
+
+_hemi_middle_rows = [
+    ["Name", "Coords", "Qty"],
+    ["Alpha", "40.7128 N, 74.0060 W", "10"],
+    ["Beta", "34.0522 N, 118.2437 W", "3"],
+    ["Gamma", "33.8688 S, 151.2093 E", "7"],
+]
+_token_coord_rows = [
+    ["Name", "Coords", "", "", "", "Qty"],
+    ["Alpha", "40.7128", "N,", "74.0060", "W", "10"],
+    ["Beta", "34.0522", "N,", "118.2437", "W", "3"],
+    ["Gamma", "33.8688", "S,", "151.2093", "E", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_token_coord_rows,
+           colWidths=[70, 60, 35, 65, 30, 45])]),
+    max_pages=10)
+check("coordinates aligned token by token rejoin into one cell",
+      _pages[0].tables == [_hemi_middle_rows],
+      str(_pages[0].tables))
+
+_hemi_final_rows = [
+    ["Name", "Qty", "Coords"],
+    ["Alpha", "10", "40.7128 N, 74.0060 W"],
+    ["Beta", "3", "34.0522 N, 118.2437 W"],
+    ["Gamma", "7", "33.8688 S, 151.2093 E"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_hemi_final_rows, colWidths=[110, 60, 110])]),
+    max_pages=10)
+check("hemisphere letter in the final column is not dropped",
+      _pages[0].tables == [_hemi_final_rows],
+      str(_pages[0].tables))
+
+_dms_final_rows = [
+    ["Name", "Qty", "Coords"],
+    ["Alpha", "10", "40° 42' 46\" N, 74° 0' 22\" W"],
+    ["Beta", "3", "34° 3' 8\" N, 118° 14' 37\" W"],
+    ["Gamma", "7", "51° 30' 26\" N, 0° 7' 39\" W"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_dms_final_rows, colWidths=[110, 60, 150])]),
+    max_pages=10)
+check("degrees minutes seconds in the final column are whole",
+      _pages[0].tables == [_dms_final_rows],
+      str(_pages[0].tables))
+
+_labelled_coord_rows = [
+    ["Name", "Lat", "Lon"],
+    ["Alpha", "40.7128", "-74.0060"],
+    ["Beta", "34.0522", "-118.2437"],
+    ["Gamma", "-33.8688", "151.2093"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_labelled_coord_rows, colWidths=[110, 80, 90])]),
+    max_pages=10)
+check("labelled latitude and longitude columns are not merged",
+      _pages[0].tables == [_labelled_coord_rows],
+      str(_pages[0].tables))
+
+_coord_pages = [PageResult(page_number=1, tables=[[
+    ["Name", "Coords", "Pair", "Note"],
+    ["Alpha", "40.7128, -74.0060", "40, 74", "140.7128, -74.0060"],
+    ["Beta", "40.7128 N, 74.0060 W", "40.7, -74.0",
+     "-74.0060, 40.7128"],
+]])]
+_cws = load_workbook(io.BytesIO(to_xlsx(_coord_pages)))["Page 1"]
+check("xlsx coordinate pairs and number pairs stay text",
+      _cws["B2"].value == "40.7128, -74.0060"
+      and _cws["B2"].data_type == "s"
+      and _cws["B3"].value == "40.7128 N, 74.0060 W"
+      and _cws["C2"].value == "40, 74"
+      and _cws["C3"].value == "40.7, -74.0"
+      and _cws["D2"].value == "140.7128, -74.0060"
+      and _cws["D3"].value == "-74.0060, 40.7128")
+
 print(f"\nALL {len(passed)} CHECKS PASSED")
