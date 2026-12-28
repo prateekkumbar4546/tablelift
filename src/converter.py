@@ -1203,6 +1203,60 @@ def _typed_dimensions(text: str) -> bool:
         and all(_dimension_side(part) for part in parts)
 
 
+# A phone number is "(415) 555-0132", "415 555 0132",
+# "+44 20 7946 0958", or "415-555-0132 ext. 123", the
+# number a contact list, invoice, or directory prints.
+# It is an identifier, not a quantity, so it stays text
+# in the workbook: typing it as a number would drop the
+# plus sign, the grouping, and any leading zero in a
+# group. Only a full number counts. A North American
+# number needs its area code, exchange, and line, with
+# the area code and exchange starting 2 to 9 the way
+# the numbering plan assigns them, so an incomplete
+# number ("415 555") and a grouped reference with no
+# phone grouping ("1234 5678 9012") are never read as
+# phone numbers. An international number needs its
+# plus sign and country code, with grouped digits after
+# it and at most fifteen digits in all, the E.164
+# limit, so a signed quantity with spaces in it is not
+# a phone number either. A local seven-digit number
+# counts only with an extension, because on its own it
+# is one token and needs no repair. National trunk
+# forms with a leading zero and no country code
+# ("020 7946 0958") stay out: without the plus sign
+# they read as grouped references.
+_PHONE_EXTENSION = re.compile(
+    r"\s+(?:ext\.?|extension|x)\s*\d{1,6}$", re.IGNORECASE)
+_PHONE_NANP = re.compile(
+    r"(?:\([2-9]\d\d\)\s?|[2-9]\d\d[ .-])"
+    r"[2-9]\d\d[ .-]\d{4}")
+_PHONE_LOCAL = re.compile(r"[2-9]\d\d[ .-]\d{4}")
+_PHONE_INTERNATIONAL = re.compile(
+    r"\+[1-9]\d{0,2}(?:[ .-]\d{1,6})+")
+
+
+def _phone_number(text: str) -> bool:
+    """True when text is a whole phone number."""
+    stripped = text.strip()
+    core, had_extension = _PHONE_EXTENSION.subn("", stripped)
+    if _PHONE_NANP.fullmatch(core):
+        return True
+    if had_extension and _PHONE_LOCAL.fullmatch(core):
+        return True
+    if _PHONE_INTERNATIONAL.fullmatch(core):
+        digits = sum(ch.isdigit() for ch in core)
+        groups = re.split(r"[ .-]", core)
+        # Only the first group after the country code may
+        # be a single digit, the area code in
+        # "+33 1 42 68 53 00". A single digit later is a
+        # group cut in half by a column boundary
+        # ("+44 16" beside "1 496"), and the tight join
+        # is the number the document wrote.
+        return 8 <= digits <= 15 and len(groups) >= 3 \
+            and all(len(group) >= 2 for group in groups[2:])
+    return False
+
+
 def _joined_compound(cells: list):
     """Cells joined into one compound value, or None.
 
@@ -1214,9 +1268,13 @@ def _joined_compound(cells: list):
     "8 k" beside "g -" beside "12 kg", and only the tight
     join "8 kg - 12 kg" is a value the document wrote. A
     tight join is accepted only when the result types as
-    a range, a value with a tolerance, a measurement, or
-    a clock time, so it cannot glue two real columns into
-    a word neither of them held.
+    a range, a value with a tolerance, a dimension, a
+    phone number, a measurement, or a clock time, so it
+    cannot glue two real columns into a word neither of
+    them held. A phone number aligned group by group can
+    also land with a boundary through a group
+    ("+44 16" beside "1 496" beside "0123"), and only
+    the tight join is the number the document wrote.
     """
     variants = [" ".join(cells)]
     for index in range(len(cells) - 1):
@@ -1227,6 +1285,7 @@ def _joined_compound(cells: list):
     for joined in variants:
         if _typed_range(joined) or _typed_plus_minus(joined) \
                 or _typed_dimensions(joined) \
+                or _phone_number(joined) \
                 or _unit_value(joined) \
                 or isinstance(_typed_cell(joined)[0], clock_time):
             return joined
@@ -1250,15 +1309,19 @@ def _merge_compound_columns(rows: list) -> list:
     "±" beside "USD" beside "5", "10.5" beside "±" beside
     "0.3" beside "kg"), or wider still when a dimension is
     aligned token by token ("10" beside "x" beside "20"
-    beside "cm", seven columns for a three-sided size).
+    beside "cm", seven columns for a three-sided size) or
+    a phone number is aligned group by group ("415"
+    beside "555" beside "0132", "+33 1 42" beside "68"
+    beside "53" beside "00").
     The columns are rejoined only when
     the first header is the only labelled one and at least
     two data rows join into a range, a value with a
-    tolerance, a dimension, a clock time, or a measurement,
-    with every
-    other row empty or a single typed value, so a labelled
+    tolerance, a dimension, a phone number, a clock time,
+    or a measurement, with every other row empty or a
+    single typed value, so a labelled
     pair of bound columns, a labelled mean and error pair,
-    a meridiem or unit column with its own header, and an
+    a meridiem or unit column with its own header, a
+    labelled area code column, and an
     unlabelled column of negatives or tight tolerances keep
     their shape.
     """
@@ -1282,7 +1345,20 @@ def _merge_compound_columns(rows: list) -> list:
                                row[column:column + width] if cell) <= 1
                         for row in rows[1:]):
                     continue
-                if width == 4 and not any(
+                # A phone number aligned group by group has
+                # no separator column, so a wide split also
+                # counts when every data row joins into a
+                # whole phone number, or is empty or a
+                # single cell, the same evidence the merge
+                # below then requires of two rows.
+                phone_split = width >= 4 and all(
+                    _phone_number(_joined_compound([
+                        cell for cell in
+                        row[column:column + width] if cell]) or "")
+                    or sum(1 for cell in
+                           row[column:column + width] if cell) <= 1
+                    for row in rows[1:])
+                if width == 4 and not phone_split and not any(
                         all(row[column + offset] in
                             ("",) + _SEPARATOR_TOKENS
                             for row in rows[1:])
@@ -1295,8 +1371,9 @@ def _merge_compound_columns(rows: list) -> list:
                 # dimension aligned token by token, so one
                 # interior column must hold the separator
                 # itself in at least two rows and nothing
-                # else in any row.
-                if width >= 5 and not any(
+                # else in any row, unless it is a phone
+                # number aligned group by group.
+                if width >= 5 and not phone_split and not any(
                         all(row[column + offset] in
                             ("", "x", "X", "\u00d7")
                             for row in rows[1:])
@@ -1322,6 +1399,7 @@ def _merge_compound_columns(rows: list) -> list:
                             _typed_cell(cells[0])[1] is not None
                             or _range_endpoint(cells[0]) is not None
                             or _typed_dimensions(cells[0])
+                            or _phone_number(cells[0])
                             or _typed_plus_minus(cells[0])):
                         joined_rows.append(cells[0])
                     else:
@@ -1355,12 +1433,14 @@ def _merge_compound_columns(rows: list) -> list:
 # ("- 1,234.56"), a range ("10 - 15 %"), a value with a
 # tolerance ("100 ± 5"), a clock time ("9:30 AM" under a
 # short "At" header, where the meridiem is dropped and the
-# half of the day is lost with it), and a measurement
+# half of the day is lost with it), a measurement
 # ("12.5 kg" under a short "Wt" header, clipped to "12.5 k"
-# or dropped to a bare "12.5") fail the same way, because
-# the value is more than one word and the last word sits past
-# the edge. The
-# final column is rebuilt from the page words only when the
+# or dropped to a bare "12.5"), and a phone number
+# ("(415) 555-0132" under a short "Phone" header, clipped
+# mid-number or losing the whole table) fail the same way,
+# because the value is more than one word and the last
+# word sits past the edge. The final column is rebuilt
+# from the page words only when the
 # evidence agrees it is a clipped typed column: at least one
 # data line carries a word past the edge, at least two data
 # cells carry a mark of their type (a currency code or
@@ -1438,14 +1518,17 @@ def _repair_clipped_typed_column(words: list, candidate, rows: list):
             value, number_format = _typed_cell(joined)
             if number_format is None or not isinstance(
                     value, (int, float, date, clock_time)):
-                # A range, a value with a tolerance, and a
-                # dimension are not typed values, but typed
-                # values and a separator are the same
-                # evidence the typed check is looking for:
-                # the rebuilt cell is one value the document
-                # wrote, not prose.
+                # A range, a value with a tolerance, a
+                # dimension, and a phone number are not
+                # typed values, but typed values and a
+                # separator, or the fixed grouping of a
+                # phone number, are the same evidence the
+                # typed check is looking for: the rebuilt
+                # cell is one value the document wrote,
+                # not prose.
                 if not (_typed_range(joined)
                         or _typed_dimensions(joined)
+                        or _phone_number(joined)
                         or _typed_plus_minus(joined)):
                     return None
                 amounts += 1

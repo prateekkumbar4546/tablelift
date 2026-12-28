@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 234/234 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 240/240 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -292,6 +292,19 @@ text, one line per row, so nothing is silently dropped.
   a dimension. The cell stays text in the workbook because it
   is two or three values, not one number. See the benchmark
   notes below.
+- **Phone numbers:** a number such as `(415) 555-0132`,
+  `415 555 0132`, `+44 20 7946 0958`, or
+  `415-555-0132 ext. 123` closing a row under a short
+  header stays one cell, instead of the extra groups
+  running past the inferred table edge and arriving
+  clipped, split into columns of their own under empty
+  headers, or losing the whole table. A number aligned
+  group by group rejoins into one cell, while labelled
+  area and number columns stay separate, and an
+  incomplete number or a grouped reference is never read
+  as a phone number. The cell stays text in the workbook
+  because it is an identifier, not a quantity. See the
+  benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -829,6 +842,45 @@ because it is two or three values, not one number. These
 slices are synthetic with fictional data; they locate
 failure modes and do not estimate accuracy on real
 documents.
+
+A phone numbers slice (`benchmarks/phone_numbers.py`,
+18 synthetic documents with parenthesised, spaced,
+international, five-digit-group, two-digit-group,
+extension, x-extension, local-with-extension,
+hyphenated, dotted, and mixed-format numbers in the
+final column, spaced and international numbers in a
+middle column, each group in a column of its own, an
+area code in a column of its own, one empty cell, a
+four-column table, and booktabs rules, plus guards for
+a plain table, a ruled phone table, labelled area and
+number columns, a grouped reference, an incomplete
+number, a clipped description column, and a prose
+page) measured the identifier the checks above still
+missed. The extra groups are extra tokens, so in the
+final column they ran past the inferred edge and
+arrived clipped, split into columns under empty
+headers, or lost the whole table, and a number aligned
+group by group arrived as three columns: mean cell F1
+0.7109 and 5 of 18 tables exact. A phone number is now
+a full North American number, an international number
+with a plus sign and country code, or either with an
+extension, and a local number counts only with an
+extension; split columns rejoin when the first header
+is the only labelled one, a group cut in half by a
+column boundary rejoins tight, and the clipped final
+column repair rebuilds the whole number from the page
+words: after the fix, all 18 documents return their
+tables clean, mean cell F1 1.0000, 18 of 18 tables
+exact, every guard unchanged, and re-running the
+slices above still gives mean cell F1 1.0000 on each.
+Known limits of the fix: an incomplete number, a
+grouped reference with no phone grouping, and a
+national trunk form with a leading zero and no country
+code keep the old behaviour, and the cell stays text
+in the workbook because it is an identifier, not a
+quantity. These slices are synthetic with fictional
+data; they locate failure modes and do not estimate
+accuracy on real documents.
 
 ## Web service
 

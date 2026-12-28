@@ -1906,4 +1906,93 @@ check("xlsx dimensions and word sizes stay text, pixels type",
       and _dws["D2"].value == "small x large"
       and _dws["D3"].value == "10 x 20 blargs")
 
+print("== phone numbers ==")
+_paren_final_rows = [
+    ["Name", "Qty", "Phone"],
+    ["Alpha", "10", "(415) 555-0132"],
+    ["Beta", "3", "(212) 555-0147"],
+    ["Gamma", "7", "(312) 555-0198"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_paren_final_rows, colWidths=[110, 60, 70])]),
+    max_pages=10)
+check("parenthesised phone in the final column is not lost",
+      _pages[0].tables == [_paren_final_rows],
+      str(_pages[0].tables))
+
+_spaced_middle_rows = [
+    ["Name", "Phone", "Qty"],
+    ["Alpha", "415 555 0132", "10"],
+    ["Beta", "212 555 0147", "3"],
+    ["Gamma", "312 555 0198", "7"],
+]
+_token_phone_rows = [
+    ["Name", "Phone", "", "", "Qty"],
+    ["Alpha", "415", "555", "0132", "10"],
+    ["Beta", "212", "555", "0147", "3"],
+    ["Gamma", "312", "555", "0198", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_token_phone_rows,
+           colWidths=[80, 45, 45, 50, 50])]),
+    max_pages=10)
+check("phone aligned group by group rejoins into one cell",
+      _pages[0].tables == [_spaced_middle_rows],
+      str(_pages[0].tables))
+
+_uk_final_rows = [
+    ["Name", "Qty", "Phone"],
+    ["Alpha", "10", "+44 20 7946 0958"],
+    ["Beta", "3", "+44 20 7946 0301"],
+    ["Gamma", "7", "+44 161 496 0123"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_uk_final_rows, colWidths=[110, 60, 80])]),
+    max_pages=10)
+check("international phone in the final column is whole",
+      _pages[0].tables == [_uk_final_rows],
+      str(_pages[0].tables))
+
+_ext_final_rows = [
+    ["Name", "Qty", "Phone"],
+    ["Alpha", "10", "415-555-0132 ext. 123"],
+    ["Beta", "3", "212-555-0147 ext. 45"],
+    ["Gamma", "7", "312-555-0198 ext. 9"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_ext_final_rows, colWidths=[110, 60, 90])]),
+    max_pages=10)
+check("phone extension in the final column is rejoined",
+      _pages[0].tables == [_ext_final_rows],
+      str(_pages[0].tables))
+
+_labelled_phone_rows = [
+    ["Name", "Area", "Number"],
+    ["Alpha", "415", "555-0132"],
+    ["Beta", "212", "555-0147"],
+    ["Gamma", "312", "555-0198"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_labelled_phone_rows, colWidths=[110, 70, 90])]),
+    max_pages=10)
+check("labelled area and number columns are not merged",
+      _pages[0].tables == [_labelled_phone_rows],
+      str(_pages[0].tables))
+
+_phone_pages = [PageResult(page_number=1, tables=[[
+    ["Name", "Phone", "Ref", "Note"],
+    ["Alpha", "(415) 555-0132", "1234 5678 9012", "415 555"],
+    ["Beta", "+44 20 7946 0958", "020 7946 0958", "555-0132"],
+]])]
+_pws = load_workbook(io.BytesIO(to_xlsx(_phone_pages)))["Page 1"]
+check("xlsx phone numbers and references stay text",
+      _pws["B2"].value == "(415) 555-0132"
+      and _pws["B2"].data_type == "s"
+      and _pws["B3"].value == "+44 20 7946 0958"
+      and _pws["B3"].data_type == "s"
+      and _pws["C2"].value == "1234 5678 9012"
+      and _pws["C3"].value == "020 7946 0958"
+      and _pws["D2"].value == "415 555"
+      and _pws["D3"].value == "555-0132")
+
 print(f"\nALL {len(passed)} CHECKS PASSED")
