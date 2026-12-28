@@ -1723,4 +1723,102 @@ check("xlsx bare, ratio, and invalid times stay text",
       and _cws2["D4"].value == "25:00"
       and _cws2["D5"].value == "13:00 PM")
 
+print("== measurements with units ==")
+_kg_final_rows = [
+    ["Item", "Qty", "Wt"],
+    ["Alpha", "10", "12.5 kg"],
+    ["Beta", "3", "8.0 kg"],
+    ["Gamma", "7", "20.25 kg"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_kg_final_rows, colWidths=[110, 60, 45])]),
+    max_pages=10)
+check("unit in the final column is not clipped mid-unit",
+      _pages[0].tables == [_kg_final_rows], str(_pages[0].tables))
+
+_mixed_final_rows = [
+    ["Item", "Qty", "Wt"],
+    ["Alpha", "10", "12.5 kg"],
+    ["Beta", "3", "27.5 lb"],
+    ["Gamma", "7", "500 g"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_mixed_final_rows, colWidths=[110, 60, 45])]),
+    max_pages=10)
+check("unit wholly past the table edge is not dropped",
+      _pages[0].tables == [_mixed_final_rows],
+      str(_pages[0].tables))
+
+_unit_column_rows = [
+    ["Item", "Wt", ""],
+    ["Alpha", "12.5", "kg"],
+    ["Beta", "8.0", "kg"],
+    ["Gamma", "20.25", "kg"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_unit_column_rows, colWidths=[110, 70, 50])]),
+    max_pages=10)
+check("unit aligned in a column of its own rejoins its value",
+      _pages[0].tables == [[row[:2] if index == 0
+                             else [row[0], row[1] + " " + row[2]]
+                             for index, row in
+                             enumerate(_unit_column_rows)]],
+      str(_pages[0].tables))
+
+_unit_labelled_rows = [
+    ["Item", "Wt", "Unit"],
+    ["Alpha", "12.5", "kg"],
+    ["Beta", "8.0", "kg"],
+    ["Gamma", "20.25", "kg"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_unit_labelled_rows, colWidths=[110, 70, 60])]),
+    max_pages=10)
+check("unit column with its own header is not merged",
+      _pages[0].tables == [_unit_labelled_rows],
+      str(_pages[0].tables))
+
+_unit_range_rows = [
+    ["Item", "Wt", "Qty"],
+    ["Alpha", "10 kg - 15 kg", "10"],
+    ["Beta", "8 kg - 12 kg", "3"],
+    ["Gamma", "20 kg - 25 kg", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_unit_range_rows, colWidths=[90, 150, 50])]),
+    max_pages=10)
+check("range carrying both units is rejoined whole",
+      _pages[0].tables == [_unit_range_rows],
+      str(_pages[0].tables))
+
+_unit_pages = [PageResult(page_number=1, tables=[[
+    ["Item", "Wt", "Use", "Note"],
+    ["Alpha", "12.5 kg", "1,200 kWh", "12 blargs"],
+    ["Beta", "8.0kg", "-5 °C", "10 m"],
+    ["Gamma", "500 ml", "60 mph", "72 F"],
+    ["Delta", "12.5 kg¹", "10 - 15 kg", "007 kg"],
+]])]
+_uws = load_workbook(io.BytesIO(to_xlsx(_unit_pages)))["Page 1"]
+check("xlsx measurements are typed with the unit shown",
+      _uws["B2"].value == 12.5
+      and _uws["B2"].number_format == '0.0" kg"'
+      and _uws["C2"].value == 1200
+      and _uws["C2"].number_format == '#,##0" kWh"'
+      and _uws["B3"].value == 8.0
+      and _uws["B3"].number_format == '0.0"kg"'
+      and _uws["C3"].value == -5
+      and _uws["C3"].number_format == '0" °C"'
+      and _uws["B4"].value == 500
+      and _uws["C4"].value == 60)
+check("xlsx measurement with a footnote marker types, marker shown",
+      _uws["B5"].value == 12.5
+      and _uws["B5"].number_format == '0.0" kg""¹"')
+check("xlsx unknown units, bare letters, and ranges stay text",
+      _uws["D2"].value == "12 blargs"
+      and _uws["D3"].value == "10 m"
+      and _uws["D4"].value == "72 F"
+      and _uws["D5"].value == "007 kg"
+      and _uws["C5"].value == "10 - 15 kg"
+      and _uws["C5"].data_type == "s")
+
 print(f"\nALL {len(passed)} CHECKS PASSED")

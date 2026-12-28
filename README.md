@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 211/211 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 228/228 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -112,10 +112,11 @@ Date,Category,Amount
 The XLSX output has one sheet per page (`Page 1`, `Page 2`), the first row
 of each table styled as a header, and column widths fitted to content.
 Data cells that are unambiguously numbers, currency amounts, percentages,
-or dates are written as typed Excel values with matching display formats,
-so a Total column can be summed and an Amount column sorted without
-cleanup: `10`, `$45.00`, `12.5%`, and `2026-09-01` arrive as a number, a
-currency amount, a percentage, and a date, not as text. CSV, TSV, and JSON keep
+dates, clock times, or measurements are written as typed Excel values with
+matching display formats, so a Total column can be summed and an Amount
+column sorted without cleanup: `10`, `$45.00`, `12.5%`, `2026-09-01`, and
+`12.5 kg` arrive as a number, a currency amount, a percentage, a date, and
+a measurement, not as text. CSV, TSV, and JSON keep
 the extracted strings verbatim. Pages without tables fall back to their
 text, one line per row, so nothing is silently dropped.
 
@@ -130,12 +131,16 @@ text, one line per row, so nothing is silently dropped.
   `USD 45.00`, `45.00 EUR`, and `Rs. 45.00`, with the code kept in
   the display format), amounts carrying a footnote marker (the
   marker kept in the display format), percentages, unambiguous
-  dates, and unambiguous clock times (`9:30 AM`, `14:45`) become
+  dates, unambiguous clock times (`9:30 AM`, `14:45`), and
+  measurements with a known unit (`12.5 kg`, `500 ml`, `72 °F`,
+  `1,200 kWh`, with the unit kept in the display format) become
   real Excel values with display formats that match the source
   text. Ambiguous values stay text on purpose: codes with leading
   zeros, long identifier-like digit strings, slash dates that could
-  be month-first or day-first, and a bare time whose half of the
-  day is unstated (`9:30`). Extracted cells that look like spreadsheet
+  be month-first or day-first, a bare time whose half of the
+  day is unstated (`9:30`), an unknown unit (`12 blargs`), and a
+  bare letter that could be a grade, a size, or a million
+  (`10 m`, `72 F`). Extracted cells that look like spreadsheet
   formulas are written as inert text in XLSX and quoted in CSV and TSV,
   never as
   live formulas.
@@ -260,6 +265,20 @@ text, one line per row, so nothing is silently dropped.
   subtracted; a bare `9:30` stays text because the half of the
   day is unstated, and a range stays text because it is two
   values, not one. See the benchmark notes below.
+- **Measurements with units:** a measurement such as `12.5 kg`,
+  `500 ml`, or `72 °F` closing a row under a short header keeps
+  its unit, instead of the unit running past the inferred table
+  edge and being clipped mid-unit (`12.5 k`) or dropped outright
+  so the workbook holds a bare number, and a range or tolerance
+  carrying a unit (`10 - 15 kg`, `10.5 ± 0.3 kg`) stays one cell
+  instead of splitting into columns under one header and empty
+  ones beside it. A unit aligned in a column of its own rejoins
+  its value, while a unit column with its own header stays
+  separate. Only a known unit types as a number in the workbook,
+  with the unit in the display format so a column mixing
+  kilograms and pounds is visibly mixed; an unknown unit and a
+  bare letter that could be a grade or a million stay text. See
+  the benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -674,8 +693,7 @@ after the fix, all 18 documents return their tables clean,
 mean cell F1 1.0000, 18 of 18 tables exact, every guard
 unchanged, and re-running the slices above still gives mean
 cell F1 1.0000 on each. Known limits of the fix: a value
-with a unit after the tolerance (`10.5 ± 0.3 kg`) keeps the
-unit in a column of its own, a value in scientific notation
+in scientific notation
 and a tolerance in words keep the old behaviour, an
 unlabelled tolerance column written with spaces around the
 sign merges into the value column with its text preserved,
@@ -721,6 +739,46 @@ because typing two values as one time would invent a value
 the document never stated. These slices are synthetic with
 fictional data; they locate failure modes and do not
 estimate accuracy on real documents.
+
+A units slice (`benchmarks/units.py`, 20 synthetic
+documents with kilograms, pounds, centimetres, millilitres,
+mixed units, grouped weights, temperatures, negative
+temperatures, a tight unit, a middle column, a unit in a
+column of its own, weight ranges with the unit once and
+twice, a final-column range, a tolerance with a unit, one
+empty cell, a four-column table, speeds, energy use, and
+booktabs rules, plus guards for a plain table, a ruled
+measurement table, a unit column with its own header, an
+unknown unit, a grade column, a clipped description column,
+and a prose page) measured the measurement the checks above
+still missed. The unit is a second token, so in the final
+column it ran past the inferred edge and was clipped
+mid-unit or dropped with no trace, a unit aligned in a
+column of its own stayed split under an empty header, and
+a range carrying both units split with a column boundary
+cutting through the first unit: mean cell F1 0.7730 and 7
+of 20 tables exact, and measurements stayed text in the
+workbook so a weight column could not be summed. A known
+unit is now a typed value with the unit in the display
+format, split columns rejoin when the first header is the
+only labelled one, a boundary that cuts a word is rejoined
+tight only when the result types as one value, and the
+clipped final column repair is attempted on every
+candidate and stands on its own evidence, so a unit sitting
+wholly past the edge with nothing cut through it is
+recovered too: after the fix, all 20 documents return
+their tables clean, mean cell F1 1.0000, 20 of 20 tables
+exact, every guard unchanged, and re-running the slices
+above still gives mean cell F1 1.0000 on each. Known
+limits of the fix: an unknown unit, a lowercase unit that
+is not printed that way (`10 mb`), a bare letter that
+could be a grade, a size, or a million (`10 m`, `72 F`),
+and a measurement in accounting parentheses keep the old
+behaviour, and a range or tolerance carrying a unit stays
+text in the workbook because it is two values, not one.
+These slices are synthetic with fictional data; they
+locate failure modes and do not estimate accuracy on real
+documents.
 
 ## Web service
 
@@ -832,11 +890,13 @@ allowance that is $0.009 of revenue per page.
   need cleanup. The first row of each table is treated as the
   header.
 - **Cell typing is conservative.** XLSX typing covers plain and grouped
-  numbers, `$`/`€`/`£`/`¥` amounts, percentages, ISO dates, and dates
-  with a spelled-out month. Slash dates (`09/01/2026`), decimal-comma
-  amounts (`1.234,56`), fractions, and ranges stay text rather than
-  being guessed, and header rows always stay text so year labels are
-  not reformatted.
+  numbers, `$`/`€`/`£`/`¥` and currency-code amounts, percentages, ISO
+  dates, dates with a spelled-out month, unambiguous clock times, and
+  measurements with a known unit. Slash dates (`09/01/2026`),
+  decimal-comma amounts (`1.234,56`), fractions, ranges, unknown units,
+  and bare letters that could be a grade or a million stay text rather
+  than being guessed, and header rows always stay text so year labels
+  are not reformatted.
 
 ## Roadmap
 
@@ -851,14 +911,14 @@ allowance that is $0.009 of revenue per page.
 - [x] Batch-convert multiple PDFs in one CLI run
 - [x] Clearer errors for password-protected PDFs
 - [x] Text-position fallback for borderless tables
-- [x] Typed XLSX cells (numbers, currency, percentages, dates) with a
-      spreadsheet formula guard
+- [x] Typed XLSX cells (numbers, currency, percentages, dates, times,
+      measurements) with a spreadsheet formula guard
 
 ## Test
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 211 checks: health, convert xlsx/csv/tsv/json,
+.venv/bin/python tests/test_e2e.py        # 228 checks: health, convert xlsx/csv/tsv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked,
                                           # side-by-side, prose-beside and

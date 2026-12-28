@@ -154,7 +154,8 @@ def _clean_table(raw_table) -> list:
 # Extraction yields strings, but a workbook of strings cannot be summed,
 # sorted by amount, or charted: Excel treats "$45.00" and "10" as text.
 # The XLSX writer therefore converts a cell to a real number, currency
-# amount, percentage, date, or time when the text is unambiguously
+# amount, percentage, date, time, or measurement when the text
+# is unambiguously
 # one of those, and gives it a display format that matches the
 # source text (decimal places, thousands separators, currency
 # symbol). Anything ambiguous stays text on purpose: codes with
@@ -184,6 +185,53 @@ _CURRENCY_CODES = (
     "LKR", "NPR",
 )
 _CURRENCY_CODE = r"(?:%s|Rs\.)" % "|".join(_CURRENCY_CODES)
+# Measurement units a spec sheet, shipping table, or lab
+# report commonly prints after a number: "12.5 kg",
+# "500 ml", "72 °F", "1,200 kWh". Only a known unit types
+# as a number, with the unit kept in the display format,
+# so a mixed column is visibly mixed and an unknown word
+# ("12 blargs") is never read as a measurement. Bare single
+# letters that could be a grade, a size, or a million stay
+# out ("10 m", "72 F", "92 A"): temperature needs its
+# degree sign, and a metre needs a prefix. Matching is
+# case-sensitive, because "5 L" is a volume and "5 l" is
+# as often a list label, and "10 MB" is data while
+# "10 mb" is not a unit anyone prints.
+_UNITS = (
+    # mass
+    "kg", "g", "mg", "lb", "lbs", "oz", "ton", "tons",
+    "tonne", "tonnes",
+    # length
+    "mm", "cm", "km", "nm", "in", "ft", "yd", "mi",
+    # volume
+    "ml", "cl", "dl", "L", "gal", "qt", "pt", "fl oz",
+    # area and cubic volume
+    "ha", "acre", "acres", "sq ft", "sq m", "sq in",
+    "cm²", "m²", "ft²", "in²", "km²",
+    "cm³", "m³", "ft³", "cu ft", "cu in",
+    # speed
+    "mph", "km/h", "m/s", "ft/s", "knot", "knots",
+    # temperature
+    "°C", "°F",
+    # power, energy, and electrical
+    "W", "kW", "MW", "GW", "Wh", "kWh", "MWh", "VA", "kVA",
+    "V", "mV", "kV", "mA", "Ω", "Hz", "kHz", "MHz", "GHz",
+    # pressure and torque
+    "Pa", "kPa", "MPa", "psi", "bar", "mbar", "atm", "mmHg",
+    "Nm",
+    # data
+    "KB", "MB", "GB", "TB", "PB", "KiB", "MiB", "GiB",
+    "Kbps", "Mbps", "Gbps", "MB/s",
+    # duration
+    "ms", "sec", "secs", "min", "mins", "hr", "hrs",
+    "day", "days", "week", "weeks",
+    # counts and miscellany
+    "pcs", "rpm", "dpi", "ppi", "cal", "kcal", "BTU",
+    "lm", "lux", "ppm", "ppb", "mpg",
+)
+_UNIT = r"(?:%s)" % "|".join(
+    re.escape(unit) for unit in sorted(_UNITS, key=len, reverse=True))
+_UNIT_VALUE = re.compile(rf"[+-]?\s*{_NUMBER_TOKEN}\s*{_UNIT}")
 
 
 def _valid_grouping(int_part: str) -> bool:
@@ -336,14 +384,15 @@ def _typed_cell(text: str):
     """Convert extracted text to a typed spreadsheet value.
 
     Returns (value, number_format). Text that is not unambiguously a
-    number, currency amount, percentage, date, or time comes back
-    unchanged with a None format.
+    number, currency amount, percentage, date, time, or
+    measurement comes back unchanged with a None format.
     """
     stripped = text.strip()
     if not stripped:
         return text, None
 
-    # A footnote marker on an amount, percentage, date, or time does
+    # A footnote marker on an amount, percentage, date, time, or
+    # measurement does
     # not change the value, so the cell still types and the
     # marker rides in the display format, where a reader can
     # still see which note applies. A plain integer with a
@@ -469,6 +518,26 @@ def _typed_cell(text: str):
             value = -value
         return value, _number_format(decimals, grouped,
                                      suffix=f' "{code}"')
+
+    # Measurements: "12.5 kg", "12.5kg", "1,200 kWh",
+    # "-5 °C", "500 ml". The unit stays in the display
+    # format, the way a currency code does, so the typed
+    # value still shows what it measures and a column
+    # mixing kilograms and pounds is visibly mixed rather
+    # than silently summed as one quantity. Spacing is
+    # preserved: a tight unit stays tight in the format.
+    match = re.fullmatch(
+        rf"([+-]?)\s*({_NUMBER_TOKEN})(\s*)({_UNIT})", stripped)
+    if match:
+        sign, token, space, unit = match.groups()
+        parsed = _parse_number_token(token)
+        if parsed is None:
+            return text, None
+        value, decimals, grouped = parsed
+        if sign == "-":
+            value = -value
+        return value, _number_format(
+            decimals, grouped, suffix=f'"{space}{unit}"')
 
     # Plain numbers, including a trailing minus: "10", "1,234.5", "45-".
     match = re.fullmatch(rf"([+-]?)\s*({_NUMBER_TOKEN})(-?)", stripped)
@@ -1080,24 +1149,63 @@ def _typed_plus_minus(text: str) -> bool:
     return bool(match) and _range_endpoint(match.group(1)) == "value"
 
 
+def _unit_value(text: str) -> bool:
+    """True when text is a number with a known unit, typed."""
+    return bool(_UNIT_VALUE.fullmatch(text.strip())) \
+        and _typed_cell(text)[1] is not None
+
+
+def _joined_compound(cells: list):
+    """Cells joined into one compound value, or None.
+
+    The plain space join is tried first. When it does not
+    type, each adjacent pair is also tried joined tight,
+    because an inferred boundary can cut a word in half:
+    a range whose first endpoint is shorter than the others
+    ("8 kg - 12 kg" beside "10 kg - 15 kg") lands as
+    "8 k" beside "g -" beside "12 kg", and only the tight
+    join "8 kg - 12 kg" is a value the document wrote. A
+    tight join is accepted only when the result types as
+    a range, a value with a tolerance, a measurement, or
+    a clock time, so it cannot glue two real columns into
+    a word neither of them held.
+    """
+    variants = [" ".join(cells)]
+    for index in range(len(cells) - 1):
+        variants.append(" ".join(
+            cells[:index]
+            + [cells[index] + cells[index + 1]]
+            + cells[index + 2:]))
+    for joined in variants:
+        if _typed_range(joined) or _typed_plus_minus(joined) \
+                or _unit_value(joined) \
+                or isinstance(_typed_cell(joined)[0], clock_time):
+            return joined
+    return None
+
+
 def _merge_compound_columns(rows: list) -> list:
     """Rejoin compound-value columns split by extraction.
 
     The split lands under one header with empty headers beside
     it, as a pair ("$100" beside "- $200", "2020 -" beside
     "2024", "10.5 ±" beside "0.3", "9:30" beside "AM" when a
-    schedule aligns the meridiem in a column of its own), a
-    triple with the separator in a column of its own
-    ("2026-01-12" beside "-" beside "2026-01-20", "100" beside
-    "±" beside "5", "9:30 AM" beside "-" beside "11:00 AM"), or
-    a quadruple when the second value is itself two tokens
-    ("USD 100" beside "±" beside "USD" beside "5"). The
-    columns are rejoined only when the first header is the
-    only labelled one and at least two data rows join into a
-    range, a value with a tolerance, or a clock time, with
-    every other row empty or a single typed value, so a
-    labelled pair of bound columns, a labelled mean and error
-    pair, a meridiem column with its own header, and an
+    schedule aligns the meridiem in a column of its own,
+    "12.5" beside "kg" when a spec sheet aligns the unit the
+    same way), a triple with the separator in a column of its
+    own ("2026-01-12" beside "-" beside "2026-01-20", "100"
+    beside "±" beside "5", "9:30 AM" beside "-" beside
+    "11:00 AM") or a two-word unit split across columns
+    ("12.5" beside "fl" beside "oz"), or a quadruple when
+    the second value is itself two tokens ("USD 100" beside
+    "±" beside "USD" beside "5", "10.5" beside "±" beside
+    "0.3" beside "kg"). The columns are rejoined only when
+    the first header is the only labelled one and at least
+    two data rows join into a range, a value with a
+    tolerance, a clock time, or a measurement, with every
+    other row empty or a single typed value, so a labelled
+    pair of bound columns, a labelled mean and error pair,
+    a meridiem or unit column with its own header, and an
     unlabelled column of negatives or tight tolerances keep
     their shape.
     """
@@ -1113,6 +1221,12 @@ def _merge_compound_columns(rows: list) -> list:
                     continue
                 if width == 3 and any(
                         row[column + 1] not in ("",) + _SEPARATOR_TOKENS
+                        for row in rows[1:]) and not all(
+                        _joined_compound([
+                            cell for cell in
+                            row[column:column + width] if cell])
+                        or sum(1 for cell in
+                               row[column:column + width] if cell) <= 1
                         for row in rows[1:]):
                     continue
                 if width == 4 and not any(
@@ -1132,11 +1246,9 @@ def _merge_compound_columns(rows: list) -> list:
                     if not cells:
                         joined_rows.append("")
                         continue
-                    joined = " ".join(cells)
-                    if _typed_range(joined) \
-                            or _typed_plus_minus(joined) \
-                            or (len(cells) >= 2 and isinstance(
-                                _typed_cell(joined)[0], clock_time)):
+                    joined = _joined_compound(cells) \
+                        if len(cells) >= 2 else None
+                    if joined is not None:
                         complete += 1
                         joined_rows.append(joined)
                     elif len(cells) == 1 and (
@@ -1173,19 +1285,21 @@ def _merge_compound_columns(rows: list) -> list:
 # ("12 Jan 2026" under a short "Date" header), a percentage
 # written with a space ("12.5 %"), a spaced negative
 # ("- 1,234.56"), a range ("10 - 15 %"), a value with a
-# tolerance ("100 ± 5"), and a clock time ("9:30 AM" under a
+# tolerance ("100 ± 5"), a clock time ("9:30 AM" under a
 # short "At" header, where the meridiem is dropped and the
-# half of the day is lost with it) fail the same way, because
+# half of the day is lost with it), and a measurement
+# ("12.5 kg" under a short "Wt" header, clipped to "12.5 k"
+# or dropped to a bare "12.5") fail the same way, because
 # the value is more than one word and the last word sits past
 # the edge. The
 # final column is rebuilt from the page words only when the
 # evidence agrees it is a clipped typed column: at least one
 # data line carries a word past the edge, at least two data
 # cells carry a mark of their type (a currency code or
-# symbol, a month name, a percent sign, a meridiem, a
-# footnote marker, or a sign set apart from its number), every
-# rebuilt data cell types as a number, amount, percentage,
-# date, or time, and the
+# symbol, a month name, a percent sign, a meridiem, a unit,
+# a footnote marker, or a sign set apart from its number),
+# every rebuilt data cell types as a number, amount,
+# percentage, date, time, or measurement, and the
 # words of each value sit close together, the way one value
 # is set, not across a gutter from a neighbouring column of
 # prose. A clipped description column, a month and year with
@@ -1342,16 +1456,23 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
         # A final typed column clipped by the inferred edge
         # cuts words on its data lines exactly the way sliced
         # prose does, and even one clipped line leaves a cell
-        # cut mid-value. When the clipped-column evidence
+        # cut mid-value. The last word can also sit wholly
+        # past the edge, cut through nothing, and be dropped
+        # with no trace in the reading: a short number whose
+        # unit starts past the edge ("12.5" kept, "kg" lost)
+        # leaves a clean-looking table of bare numbers. The
+        # repair is therefore attempted on every candidate
+        # and stands or falls on its own evidence, words
+        # past the edge on a data line and every rebuilt
+        # cell typing as one value. When that evidence
         # agrees, the rebuilt rows are the table and the cut
         # lines are explained, so neither the shape gate nor
         # the cut gate below sees the clipped reading.
-        if cut_lines >= 1:
-            repaired = _repair_clipped_typed_column(
-                words, candidate, cleaned)
-            if repaired is not None and _looks_like_table(repaired):
-                cleaned = repaired
-                cut_lines = 0
+        repaired = _repair_clipped_typed_column(
+            words, candidate, cleaned)
+        if repaired is not None and _looks_like_table(repaired):
+            cleaned = repaired
+            cut_lines = 0
         # A range, a value with a tolerance, or a time split
         # into two to four columns by the gaps in it is
         # rejoined after the clipped repair, which reads the
@@ -1939,9 +2060,10 @@ def to_xlsx(pages: list[PageResult]) -> bytes:
     """One sheet per page; tables on a page are stacked with a blank row between.
 
     Data cells that are unambiguously numbers, currency amounts,
-    percentages, dates, or times are written as typed values with
-    matching display formats, so totals can be summed and amounts
-    and start times sorted in Excel. Headers stay text. See
+    percentages, dates, times, or measurements are written as
+    typed values with matching display formats, so totals can be
+    summed and amounts, start times, and weights sorted in Excel.
+    Headers stay text. See
     _typed_cell for what stays text.
     """
     wb = Workbook()
