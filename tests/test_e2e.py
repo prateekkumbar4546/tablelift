@@ -1241,6 +1241,132 @@ _pages = extract_pages(_make_pdf([
 check("slash dates in the final column stay as written",
       _pages[0].tables == [_slash_date_rows], str(_pages[0].tables))
 
+print("== ranges split or clipped by extraction ==")
+_pct_range_rows = [
+    ["Item", "Qty", "Share"],
+    ["Alpha", "10", "10 - 15 %"],
+    ["Beta", "3", "20 - 25 %"],
+    ["Gamma", "7", "5 - 8 %"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_pct_range_rows, colWidths=[110, 60, 110])]),
+    max_pages=10)
+check("percent ranges in the final column keep the table",
+      _pages[0].tables == [_pct_range_rows], str(_pages[0].tables))
+
+_money_range_rows = [
+    ["Item", "Price", "Qty"],
+    ["Alpha", "$100 - $200", "10"],
+    ["Beta", "$300 - $450", "3"],
+    ["Gamma", "$50 - $80", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_money_range_rows, colWidths=[110, 120, 60])]),
+    max_pages=10)
+check("money ranges split into two columns are rejoined",
+      _pages[0].tables == [_money_range_rows],
+      str(_pages[0].tables))
+
+_iso_range_rows = [
+    ["Event", "Period", "Qty"],
+    ["Launch", "2026-01-12 - 2026-01-20", "10"],
+    ["Review", "2026-02-03 - 2026-02-09", "3"],
+    ["Audit", "2026-03-05 - 2026-03-11", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_iso_range_rows, colWidths=[100, 170, 50])]),
+    max_pages=10)
+check("ISO date ranges split into three columns are rejoined",
+      _pages[0].tables == [_iso_range_rows], str(_pages[0].tables))
+
+_date_range_rows = [
+    ["Event", "Qty", "Period"],
+    ["Launch", "10", "Jan 12, 2026 - Jan 20, 2026"],
+    ["Review", "3", "Feb 3, 2026 - Feb 9, 2026"],
+    ["Audit", "7", "Mar 5, 2026 - Mar 11, 2026"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_date_range_rows, colWidths=[90, 50, 200])]),
+    max_pages=10)
+check("full date ranges in the final column come back whole",
+      _pages[0].tables == [_date_range_rows],
+      str(_pages[0].tables))
+
+_partial_range_rows = [
+    ["Event", "Qty", "Period"],
+    ["Launch", "10", "12 Jan - 20 Jan"],
+    ["Review", "3", "3 Feb - 9 Feb"],
+    ["Audit", "7", "5 Mar - 11 Mar"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_partial_range_rows, colWidths=[110, 60, 120])]),
+    max_pages=10)
+check("day and month ranges in the final column keep the table",
+      _pages[0].tables == [_partial_range_rows],
+      str(_pages[0].tables))
+
+_empty_range_rows = [
+    ["Item", "Qty", "Share"],
+    ["Alpha", "10", "10 - 15 %"],
+    ["Beta", "3", ""],
+    ["Gamma", "7", "5 - 8 %"],
+    ["Delta", "2", "30 - 40 %"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_empty_range_rows, colWidths=[110, 60, 110])]),
+    max_pages=10)
+check("percent ranges with one empty cell keep the table",
+      _pages[0].tables == [_empty_range_rows],
+      str(_pages[0].tables))
+
+_bounds_rows = [
+    ["Item", "Low", "High"],
+    ["Alpha", "100", "200"],
+    ["Beta", "300", "450"],
+    ["Gamma", "50", "80"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_bounds_rows, colWidths=[110, 80, 80])]), max_pages=10)
+check("labelled bound columns are not merged into ranges",
+      _pages[0].tables == [_bounds_rows], str(_pages[0].tables))
+
+_negative_column_rows = [
+    ["Item", "Amount", ""],
+    ["Alpha", "100", "-200"],
+    ["Beta", "300", "-450"],
+    ["Gamma", "50", "-80"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_negative_column_rows, colWidths=[110, 80, 80])]),
+    max_pages=10)
+check("unlabelled negative column is not merged into a range",
+      _pages[0].tables == [_negative_column_rows],
+      str(_pages[0].tables))
+
+_description_dash_rows = [
+    ["Item", "Qty", "Note"],
+    ["Alpha", "10", "restocked - March"],
+    ["Beta", "3", "clearance - soon"],
+    ["Gamma", "7", "seasonal - only"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_description_dash_rows, colWidths=[110, 60, 140])]),
+    max_pages=10)
+check("a dash in a description is not repaired as a range",
+      _pages[0].tables == [[row[:2] + [row[2].split()[0]]
+                             for row in _description_dash_rows]],
+      str(_pages[0].tables))
+
+from src.converter import PageResult as _PageResult  # noqa: E402
+from src.converter import to_xlsx as _to_xlsx  # noqa: E402
+
+_range_wb = load_workbook(io.BytesIO(_to_xlsx([
+    _PageResult(page_number=1, tables=[_pct_range_rows])])))
+_range_ws = _range_wb["Page 1"]
+check("xlsx ranges stay text, two values not one number",
+      _range_ws["C2"].value == "10 - 15 %"
+      and _range_ws["C2"].data_type == "s")
+
 print("== typed XLSX cells and formula guard ==")
 from datetime import date as _date  # noqa: E402
 

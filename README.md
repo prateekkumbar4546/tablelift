@@ -222,6 +222,17 @@ text, one line per row, so nothing is silently dropped.
   number, amount, percentage, or date, so a clipped
   description column and a month and year with no day keep
   the old behaviour. See the benchmark notes below.
+- **Ranges:** a range such as `10 - 15 %`, `$100 - $200`, or
+  `Jan 12, 2026 - Jan 20, 2026` stays one cell, instead of
+  the second endpoint running past the inferred table edge
+  and the whole table being rejected, or the gap around the
+  separator splitting the range into two or three columns
+  under one header and empty ones beside it. Both endpoints
+  must be typed values of the same kind, dates with dates
+  and values with values, so a dash inside a description is
+  never read as a range, and a range stays text in the
+  workbook because it is two values, not one number. See
+  the benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -581,6 +592,39 @@ dates stay text in the workbook because the reading order
 is ambiguous. These slices are synthetic with fictional
 data; they locate failure modes and do not estimate
 accuracy on real documents.
+
+A ranges slice (`benchmarks/ranges.py`, 17 synthetic
+documents with percent, number, money, full date, ISO date,
+day and month, year-end, to, year, and negative percent
+ranges in the final column, money and ISO ranges in a
+middle column, one empty range cell, a four-column table,
+and booktabs rules, plus guards for a plain table, a ruled
+range table, a middle-column range, an unspaced range, a
+labelled pair of bound columns, an unlabelled negative
+column, a clipped description column, and a prose page)
+measured the two-endpoint value the checks above still
+missed. A range is not itself a typed value, so the clipped
+final column repair rejected it and the geometry gate
+rejected the whole table or kept the range cut in half,
+and the aligned gap around the separator split other
+ranges into two or three columns under one header: mean
+cell F1 0.4200 and 0 of 17 tables exact, with seven of the
+17 documents returning no table at all. The repair now
+accepts two typed endpoints and a separator as the same
+evidence a typed value gives, and split range columns are
+rejoined when the first header is the only labelled one
+and at least two rows join into a range: after the fix,
+all 17 documents return their tables clean, mean cell F1
+1.0000, 17 of 17 tables exact, every guard unchanged, and
+re-running the slices above still gives mean cell F1
+1.0000 on each. Known limits of the fix: a range whose
+endpoints are not typed values, such as a time range or a
+word range, and a range split under a labelled second
+header keep the old behaviour, and ranges stay text in the
+workbook because typing two values as one number would
+invent a value the document never stated. These slices
+are synthetic with fictional data; they locate failure
+modes and do not estimate accuracy on real documents.
 
 ## Web service
 

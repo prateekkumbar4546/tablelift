@@ -924,6 +924,125 @@ def _merge_currency_columns(rows: list) -> list:
     return rows
 
 
+# A range is two typed values with a separator between them,
+# "10 - 15 %", "$100 - $200", "Jan 12, 2026 - Jan 20, 2026".
+# It is not itself a typed value, and stays text in the
+# workbook, but extraction needs to recognise one: in the
+# final column the second endpoint runs past the inferred
+# edge the way a spelled-out date does, and in any column the
+# aligned gap around the separator can read as a column
+# boundary, splitting the range into two or three columns
+# under one header and empty ones beside it. An endpoint is
+# a typed value, a full date, or the partial date a range
+# commonly carries on one side ("12 Jan - 20 Jan",
+# "Jan 12 - 20, 2026"). Both endpoints must agree in kind,
+# dates with dates and values with values, so a description
+# with a dash in it ("restocked - March") and a word range
+# ("small - medium") are never read as ranges.
+_MONTH_NAME = (
+    r"(?:January|February|March|April|May|June|July|August|"
+    r"September|October|November|December|Jan|Feb|Mar|Apr|"
+    r"Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)")
+_RANGE_SEPARATOR = re.compile(
+    r"\s+(?:-|\u2013|\u2014|to)\s+", re.IGNORECASE)
+
+
+def _range_endpoint(text: str):
+    """Kind of one range endpoint: "date", "value", or None."""
+    value, number_format = _typed_cell(text)
+    if number_format is not None:
+        return "date" if isinstance(value, date) else "value"
+    match = re.fullmatch(
+        rf"(?:(\d{{1,2}}) {_MONTH_NAME}|{_MONTH_NAME} (\d{{1,2}}),?)",
+        text, re.IGNORECASE)
+    if match:
+        day = int(match.group(1) or match.group(2))
+        return "date" if 1 <= day <= 31 else None
+    return None
+
+
+def _typed_range(text: str) -> bool:
+    """True when text is two typed endpoints and a separator."""
+    parts = _RANGE_SEPARATOR.split(text.strip())
+    if len(parts) != 2:
+        return False
+    left, right = parts
+    left_kind = _range_endpoint(left)
+    right_kind = _range_endpoint(right)
+    if left_kind is not None and left_kind == right_kind:
+        return True
+    # The year, or the month and year, is often written once
+    # at the end: "Jan 12 - 20, 2026" and "Jan 12 - 20" leave
+    # a day, with or without the year, as the right endpoint.
+    if left_kind == "date" and right_kind is None:
+        match = re.fullmatch(r"(\d{1,2})(?:, \d{4})?", right)
+        return bool(match) and 1 <= int(match.group(1)) <= 31
+    return False
+
+
+def _merge_range_columns(rows: list) -> list:
+    """Rejoin range columns split by extraction.
+
+    The split lands under one header with empty headers beside
+    it, as a pair ("$100" beside "- $200", "2020 -" beside
+    "2024") or a triple with the separator in a column of its
+    own ("2026-01-12" beside "-" beside "2026-01-20"). The
+    columns are rejoined only when the first header is the
+    only labelled one and at least two data rows join into a
+    range, with every other row empty or a single typed
+    value, so a labelled pair of bound columns and an
+    unlabelled column of negatives keep their shape.
+    """
+    rows = [list(row) for row in rows]
+    while len(rows) >= 3 and len({len(row) for row in rows}) == 1:
+        merged = None
+        for column in range(len(rows[0]) - 1):
+            for width in (3, 2):
+                if column + width > len(rows[0]):
+                    continue
+                headers = rows[0][column:column + width]
+                if not headers[0] or any(headers[1:]):
+                    continue
+                if width == 3 and any(
+                        row[column + 1] not in (
+                            "", "-", "\u2013", "\u2014", "to")
+                        for row in rows[1:]):
+                    continue
+                complete = 0
+                joined_rows = []
+                for row in rows[1:]:
+                    cells = [cell for cell in
+                             row[column:column + width] if cell]
+                    if not cells:
+                        joined_rows.append("")
+                        continue
+                    joined = " ".join(cells)
+                    if _typed_range(joined):
+                        complete += 1
+                        joined_rows.append(joined)
+                    elif len(cells) == 1 and (
+                            _typed_cell(cells[0])[1] is not None
+                            or _range_endpoint(cells[0]) is not None):
+                        joined_rows.append(cells[0])
+                    else:
+                        break
+                else:
+                    if complete >= 2:
+                        merged = (column, width, joined_rows)
+                        break
+            if merged is not None:
+                break
+        if merged is None:
+            return rows
+        column, width, joined_rows = merged
+        rows = [[cell for index, cell in enumerate(row)
+                 if not column < index < column + width]
+                for row in rows]
+        for row, joined in zip(rows[1:], joined_rows):
+            row[column] = joined
+    return rows
+
+
 # The same two-token amount in the final column fails worse
 # when the header is narrower than the amount: the text
 # strategy infers the table's right edge from the header, the
@@ -932,9 +1051,10 @@ def _merge_currency_columns(rows: list) -> list:
 # whole table, or keeps a cell clipped mid-number ("Rs. 4" for
 # "Rs. 45.00"). A spelled-out date in the final column
 # ("12 Jan 2026" under a short "Date" header), a percentage
-# written with a space ("12.5 %"), and a spaced negative
-# ("- 1,234.56") fail the same way, because the value is more
-# than one word and the last word sits past the edge. The
+# written with a space ("12.5 %"), a spaced negative
+# ("- 1,234.56"), and a range ("10 - 15 %") fail the same
+# way, because the value is more than one word and the last
+# word sits past the edge. The
 # final column is rebuilt from the page words only when the
 # evidence agrees it is a clipped typed column: at least one
 # data line carries a word past the edge, at least two data
@@ -997,8 +1117,14 @@ def _repair_clipped_typed_column(words: list, candidate, rows: list):
         value, number_format = _typed_cell(joined)
         if number_format is None or not isinstance(
                 value, (int, float, date)):
-            return None
-        if isinstance(value, date) or len(tail) >= 2 \
+            # A range is not a typed value, but two typed
+            # endpoints and a separator are the same evidence
+            # the typed check is looking for: the rebuilt cell
+            # is one value the document wrote, not prose.
+            if not _typed_range(joined):
+                return None
+            amounts += 1
+        elif isinstance(value, date) or len(tail) >= 2 \
                 or any(ch.isalpha() or ch in "$€£¥₹%" for ch in joined) \
                 or _MARKER_SUFFIX.match(joined):
             amounts += 1
@@ -1100,6 +1226,12 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
             if repaired is not None and _looks_like_table(repaired):
                 cleaned = repaired
                 cut_lines = 0
+        # A range split into two or three columns by the gap
+        # around its separator is rejoined after the clipped
+        # repair, which reads the final split column as the
+        # typed endpoint it is; merging first would leave the
+        # repair rebuilding the range from that endpoint alone.
+        cleaned = _merge_range_columns(cleaned)
         if not (cleaned and _looks_like_table(cleaned)):
             continue
         # A candidate whose boundaries cut words on a majority of its
