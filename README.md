@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 228/228 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 234/234 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -279,6 +279,19 @@ text, one line per row, so nothing is silently dropped.
   kilograms and pounds is visibly mixed; an unknown unit and a
   bare letter that could be a grade or a million stay text. See
   the benchmark notes below.
+- **Dimensions:** a size such as `10 x 20 cm`, `1920 x 1080`,
+  `8.5 x 11 in`, or `10 x 20 x 30 cm` closing a row under a
+  short header stays one cell, instead of the second side
+  running past the inferred table edge and arriving clipped
+  (`10 x`, `8 x 1`), or the separator and sides splitting into
+  columns of their own under empty headers. A side may carry
+  the unit, a mixed fraction (`8 1/2 x 11 in`), or a foot or
+  inch mark, and a size aligned token by token rejoins into
+  one cell, while labelled width and depth columns stay
+  separate and a word size (`small x large`) is never read as
+  a dimension. The cell stays text in the workbook because it
+  is two or three values, not one number. See the benchmark
+  notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -778,6 +791,43 @@ behaviour, and a range or tolerance carrying a unit stays
 text in the workbook because it is two values, not one.
 These slices are synthetic with fictional data; they
 locate failure modes and do not estimate accuracy on real
+documents.
+
+A dimensions slice (`benchmarks/dimensions.py`, 17 synthetic
+documents with centimetre, plain resolution, millimetre,
+decimal inch, foot, multiplication-sign, three-sided,
+unit-on-both-sides, grouped, mixed-fraction, foot-mark,
+and pixel sizes in the final column, a middle column, each
+token in a column of its own, one empty cell, a
+four-column table, and booktabs rules, plus guards for a
+plain table, a ruled dimension table, labelled width and
+depth columns, word sizes, an unknown unit, a clipped
+description column, and a prose page) measured the size
+the checks above still missed. The separator and the
+second side are extra tokens, so in the final column they
+ran past the inferred edge and arrived clipped (`10 x`,
+`8 x 1`), split into columns under empty headers, or lost
+the whole table, and a size aligned token by token
+arrived as five columns: mean cell F1 0.6691 and 4 of 17
+tables exact. A dimension is now two or three plain
+numbers or lengths joined by `x` or the multiplication
+sign, with the unit written once, on every side, or not
+at all, and a side may be a mixed fraction or carry a
+foot or inch mark; split columns rejoin when the first
+header is the only labelled one, and the clipped final
+column repair rebuilds the whole size from the page words
+even when it also split, so the second half alone is
+never mistaken for the value: after the fix, all 17
+documents return their tables clean, mean cell F1
+1.0000, 17 of 17 tables exact, every guard unchanged,
+and re-running the slices above still gives mean cell
+F1 1.0000 on each. Known limits of the fix: a size with
+an unknown unit, a word size, and a side that is not a
+plain number, a length, or a proper fraction keep the
+old behaviour, and the cell stays text in the workbook
+because it is two or three values, not one number. These
+slices are synthetic with fictional data; they locate
+failure modes and do not estimate accuracy on real
 documents.
 
 ## Web service

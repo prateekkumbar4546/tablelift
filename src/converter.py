@@ -226,7 +226,7 @@ _UNITS = (
     "ms", "sec", "secs", "min", "mins", "hr", "hrs",
     "day", "days", "week", "weeks",
     # counts and miscellany
-    "pcs", "rpm", "dpi", "ppi", "cal", "kcal", "BTU",
+    "pcs", "rpm", "dpi", "ppi", "px", "cal", "kcal", "BTU",
     "lm", "lux", "ppm", "ppb", "mpg",
 )
 _UNIT = r"(?:%s)" % "|".join(
@@ -1096,7 +1096,7 @@ _RANGE_SEPARATOR = re.compile(
 # of its own) is never joined to the value beside it.
 _PLUS_MINUS_SEPARATOR = re.compile(r"\s+(?:\u00b1|\+/-|\+-)\s+")
 _SEPARATOR_TOKENS = ("-", "\u2013", "\u2014", "to",
-                     "\u00b1", "+/-", "+-")
+                     "\u00b1", "+/-", "+-", "x", "X", "\u00d7")
 
 
 def _range_endpoint(text: str):
@@ -1155,6 +1155,54 @@ def _unit_value(text: str) -> bool:
         and _typed_cell(text)[1] is not None
 
 
+# A dimension is two or three sides joined by "x" or the
+# multiplication sign, "10 x 20 cm", "1920 x 1080",
+# "10 x 20 x 30 cm", the size a spec sheet, shipping
+# table, or screen listing prints. A side is a plain
+# number or a length, with the unit written once at the
+# end, on every side, or not at all; a side may also be a
+# mixed fraction ("8 1/2 x 11 in", the paper size) or
+# carry a foot or inch mark ("6' x 4'"), which the
+# dimension around it makes unambiguous even though a
+# fraction on its own stays text. Only length units (and
+# pixels, for screens) count, so "10 x 20 blargs" and a
+# word size ("small x large") are never read as sizes,
+# and a dimension stays text in the workbook because it
+# is two or three values, not one number.
+_DIMENSION_UNITS = (
+    "mm", "cm", "km", "nm", "in", "ft", "yd", "mi", "px",
+)
+_DIMENSION_UNIT = r"(?:%s)" % "|".join(_DIMENSION_UNITS)
+# The separator must not sit inside a word, or the "x" of
+# a pixel unit ("1080 px") would split the side it ends.
+_DIMENSION_SEPARATOR = re.compile(
+    r"\s*(?<![A-Za-z])(?:x|X|\u00d7)(?![A-Za-z])\s*")
+
+
+def _dimension_side(text: str) -> bool:
+    """True when text is one side of a dimension."""
+    stripped = text.strip()
+    match = re.fullmatch(
+        rf"(?:(\d+) )?(\d+)/(\d+)"
+        rf"(?:\s*(?:{_DIMENSION_UNIT}|'|\"))?", stripped)
+    if match:
+        numerator = int(match.group(2))
+        denominator = int(match.group(3))
+        return 0 < numerator < denominator
+    match = re.fullmatch(
+        rf"({_NUMBER_TOKEN})"
+        rf"(?:\s*(?:{_DIMENSION_UNIT}|'|\"))?", stripped)
+    return bool(match) \
+        and _parse_number_token(match.group(1)) is not None
+
+
+def _typed_dimensions(text: str) -> bool:
+    """True when text is a dimension of two or three sides."""
+    parts = _DIMENSION_SEPARATOR.split(text.strip())
+    return 2 <= len(parts) <= 3 \
+        and all(_dimension_side(part) for part in parts)
+
+
 def _joined_compound(cells: list):
     """Cells joined into one compound value, or None.
 
@@ -1178,6 +1226,7 @@ def _joined_compound(cells: list):
             + cells[index + 2:]))
     for joined in variants:
         if _typed_range(joined) or _typed_plus_minus(joined) \
+                or _typed_dimensions(joined) \
                 or _unit_value(joined) \
                 or isinstance(_typed_cell(joined)[0], clock_time):
             return joined
@@ -1199,10 +1248,14 @@ def _merge_compound_columns(rows: list) -> list:
     ("12.5" beside "fl" beside "oz"), or a quadruple when
     the second value is itself two tokens ("USD 100" beside
     "±" beside "USD" beside "5", "10.5" beside "±" beside
-    "0.3" beside "kg"). The columns are rejoined only when
+    "0.3" beside "kg"), or wider still when a dimension is
+    aligned token by token ("10" beside "x" beside "20"
+    beside "cm", seven columns for a three-sided size).
+    The columns are rejoined only when
     the first header is the only labelled one and at least
     two data rows join into a range, a value with a
-    tolerance, a clock time, or a measurement, with every
+    tolerance, a dimension, a clock time, or a measurement,
+    with every
     other row empty or a single typed value, so a labelled
     pair of bound columns, a labelled mean and error pair,
     a meridiem or unit column with its own header, and an
@@ -1213,7 +1266,7 @@ def _merge_compound_columns(rows: list) -> list:
     while len(rows) >= 3 and len({len(row) for row in rows}) == 1:
         merged = None
         for column in range(len(rows[0]) - 1):
-            for width in (4, 3, 2):
+            for width in (7, 6, 5, 4, 3, 2):
                 if column + width > len(rows[0]):
                     continue
                 headers = rows[0][column:column + width]
@@ -1238,6 +1291,20 @@ def _merge_compound_columns(rows: list) -> list:
                                 in _SEPARATOR_TOKENS) >= 2
                         for offset in (1, 2)):
                     continue
+                # A split wider than four columns is a
+                # dimension aligned token by token, so one
+                # interior column must hold the separator
+                # itself in at least two rows and nothing
+                # else in any row.
+                if width >= 5 and not any(
+                        all(row[column + offset] in
+                            ("", "x", "X", "\u00d7")
+                            for row in rows[1:])
+                        and sum(1 for row in rows[1:]
+                                if row[column + offset]
+                                in ("x", "X", "\u00d7")) >= 2
+                        for offset in range(1, width - 1)):
+                    continue
                 complete = 0
                 joined_rows = []
                 for row in rows[1:]:
@@ -1254,6 +1321,7 @@ def _merge_compound_columns(rows: list) -> list:
                     elif len(cells) == 1 and (
                             _typed_cell(cells[0])[1] is not None
                             or _range_endpoint(cells[0]) is not None
+                            or _typed_dimensions(cells[0])
                             or _typed_plus_minus(cells[0])):
                         joined_rows.append(cells[0])
                     else:
@@ -1332,46 +1400,75 @@ def _repair_clipped_typed_column(words: list, candidate, rows: list):
             lines.append([word["top"], [word]])
     if len(lines) != len(rows):
         return None
-    rebuilt = [list(row) for row in rows]
-    clipped_lines = 0
-    amounts = 0
-    for index, (_, line_words) in enumerate(lines):
-        tail = [word for word in line_words
-                if word["x0"] >= edges[-1] - 2]
-        if not tail:
-            if rows[index][-1]:
-                return None
-            continue
-        if any(tail[k + 1]["x0"] - tail[k]["x1"] > 14
-               for k in range(len(tail) - 1)):
-            return None  # a gutter inside the amount: not one cell
-        joined = " ".join(word["text"] for word in tail)
-        if index == 0:
+
+    def attempt(span):
+        # Rebuild the final cell from the words of the last
+        # span columns. One column is the usual case. When
+        # the value also split into columns under empty
+        # headers and its last column alone is only the
+        # second half of it ("1,200" beside "x 80" clipped
+        # from "1,200 x 800 mm"), the wider span rebuilds
+        # the whole value, and only a compound value counts
+        # there, so a labelled neighbour is never swallowed.
+        if span > 1 and any(rows[0][-span + 1:]):
+            return None
+        rebuilt = []
+        clipped_lines = 0
+        amounts = 0
+        for index, (_, line_words) in enumerate(lines):
+            tail = [word for word in line_words
+                    if word["x0"] >= edges[-span] - 2]
+            if not tail:
+                if any(rows[index][-span:]):
+                    return None
+                rebuilt.append(rows[index][:-span] + [""])
+                continue
+            if any(tail[k + 1]["x0"] - tail[k]["x1"] > 14
+                   for k in range(len(tail) - 1)):
+                return None  # a gutter inside the amount
+            joined = " ".join(word["text"] for word in tail)
+            if index == 0:
+                header = joined if any(
+                    word["x1"] > x1 + 0.5 for word in tail) \
+                    else rows[0][-span]
+                rebuilt.append(rows[0][:-span] + [header])
+                continue
             if any(word["x1"] > x1 + 0.5 for word in tail):
-                rebuilt[0][-1] = joined
-            continue
-        if any(word["x1"] > x1 + 0.5 for word in tail):
-            clipped_lines += 1
-        value, number_format = _typed_cell(joined)
-        if number_format is None or not isinstance(
-                value, (int, float, date, clock_time)):
-            # A range and a value with a tolerance are not
-            # typed values, but two typed values and a
-            # separator are the same evidence the typed check
-            # is looking for: the rebuilt cell is one value
-            # the document wrote, not prose.
-            if not (_typed_range(joined)
-                    or _typed_plus_minus(joined)):
+                clipped_lines += 1
+            value, number_format = _typed_cell(joined)
+            if number_format is None or not isinstance(
+                    value, (int, float, date, clock_time)):
+                # A range, a value with a tolerance, and a
+                # dimension are not typed values, but typed
+                # values and a separator are the same
+                # evidence the typed check is looking for:
+                # the rebuilt cell is one value the document
+                # wrote, not prose.
+                if not (_typed_range(joined)
+                        or _typed_dimensions(joined)
+                        or _typed_plus_minus(joined)):
+                    return None
+                amounts += 1
+            elif span > 1:
                 return None
-            amounts += 1
-        elif isinstance(value, (date, clock_time)) or len(tail) >= 2 \
-                or any(ch.isalpha() or ch in "$€£¥₹%" for ch in joined) \
-                or _MARKER_SUFFIX.match(joined):
-            amounts += 1
-        rebuilt[index][-1] = joined
-    if clipped_lines < 1 or amounts < 2:
-        return None
-    return rebuilt
+            elif isinstance(value, (date, clock_time)) \
+                    or len(tail) >= 2 \
+                    or any(ch.isalpha() or ch in "$€£¥₹%"
+                           for ch in joined) \
+                    or _MARKER_SUFFIX.match(joined):
+                amounts += 1
+            rebuilt.append(rows[index][:-span] + [joined])
+        if clipped_lines < 1 or amounts < 2:
+            return None
+        return rebuilt
+
+    for span in (1, 2, 3):
+        if span >= len(rows[0]) or span > len(edges):
+            break
+        rebuilt = attempt(span)
+        if rebuilt is not None:
+            return rebuilt
+    return None
 
 
 def _text_strategy_candidates(page, strict: bool = False) -> list:

@@ -1821,4 +1821,89 @@ check("xlsx unknown units, bare letters, and ranges stay text",
       and _uws["C5"].value == "10 - 15 kg"
       and _uws["C5"].data_type == "s")
 
+print("== dimensions ==")
+_cm_final_rows = [
+    ["Item", "Qty", "Size"],
+    ["Alpha", "10", "10 x 20 cm"],
+    ["Beta", "3", "8 x 12 cm"],
+    ["Gamma", "7", "20 x 25 cm"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_cm_final_rows, colWidths=[110, 60, 70])]),
+    max_pages=10)
+check("dimension in the final column is not clipped",
+      _pages[0].tables == [_cm_final_rows], str(_pages[0].tables))
+
+_res_final_rows = [
+    ["Item", "Qty", "Res"],
+    ["Alpha", "10", "1920 x 1080"],
+    ["Beta", "3", "1280 x 720"],
+    ["Gamma", "7", "3840 x 2160"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_res_final_rows, colWidths=[110, 60, 80])]),
+    max_pages=10)
+check("plain resolution split into columns is rejoined",
+      _pages[0].tables == [_res_final_rows],
+      str(_pages[0].tables))
+
+_token_column_rows = [
+    ["Item", "Size", "", "", "", "Qty"],
+    ["Alpha", "10", "x", "20", "cm", "10"],
+    ["Beta", "8", "x", "12", "cm", "3"],
+    ["Gamma", "20", "x", "25", "cm", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_token_column_rows,
+           colWidths=[80, 40, 25, 40, 40, 50])]),
+    max_pages=10)
+check("dimension aligned token by token rejoins into one cell",
+      _pages[0].tables == [[
+          ["Item", "Size", "Qty"],
+          ["Alpha", "10 x 20 cm", "10"],
+          ["Beta", "8 x 12 cm", "3"],
+          ["Gamma", "20 x 25 cm", "7"]]],
+      str(_pages[0].tables))
+
+_fraction_final_rows = [
+    ["Item", "Qty", "Size"],
+    ["Alpha", "10", "8 1/2 x 11 in"],
+    ["Beta", "3", "5 1/2 x 8 1/2 in"],
+    ["Gamma", "7", "11 x 17 in"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_fraction_final_rows, colWidths=[110, 60, 90])]),
+    max_pages=10)
+check("mixed-fraction dimension in the final column is whole",
+      _pages[0].tables == [_fraction_final_rows],
+      str(_pages[0].tables))
+
+_labelled_rows = [
+    ["Item", "Width", "Depth"],
+    ["Alpha", "10", "20"],
+    ["Beta", "8", "12"],
+    ["Gamma", "20", "25"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_labelled_rows, colWidths=[110, 70, 70])]),
+    max_pages=10)
+check("labelled width and depth columns are not merged",
+      _pages[0].tables == [_labelled_rows],
+      str(_pages[0].tables))
+
+_dim_pages = [PageResult(page_number=1, tables=[[
+    ["Item", "Size", "Width", "Note"],
+    ["Alpha", "10 x 20 cm", "1080 px", "small x large"],
+    ["Beta", "1920 x 1080", "720 px", "10 x 20 blargs"],
+]])]
+_dws = load_workbook(io.BytesIO(to_xlsx(_dim_pages)))["Page 1"]
+check("xlsx dimensions and word sizes stay text, pixels type",
+      _dws["B2"].value == "10 x 20 cm"
+      and _dws["B2"].data_type == "s"
+      and _dws["B3"].value == "1920 x 1080"
+      and _dws["C2"].value == 1080
+      and _dws["C2"].number_format == '0" px"'
+      and _dws["D2"].value == "small x large"
+      and _dws["D3"].value == "10 x 20 blargs")
+
 print(f"\nALL {len(passed)} CHECKS PASSED")
