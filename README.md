@@ -19,7 +19,7 @@ image-only PDFs can go through an optional vision-model path when one is
 configured; otherwise they are rejected with a clear message instead of a
 silent bad result.
 
-**Status:** v0.2.0, working locally, 182/182 end-to-end checks passing.
+**Status:** v0.2.0, working locally, 211/211 end-to-end checks passing.
 Not yet deployed, there is no hosted demo yet, it is not on PyPI yet
 (packaging is ready; see below), and `plugin/mcp.json` still points at a
 placeholder domain until the backend has a public HTTPS URL.
@@ -233,6 +233,17 @@ text, one line per row, so nothing is silently dropped.
   never read as a range, and a range stays text in the
   workbook because it is two values, not one number. See
   the benchmark notes below.
+- **Plus-minus values:** a value with a tolerance such as
+  `100 ± 5`, `10.5 ± 0.3`, `10 ± 2 %`, or `100 +/- 5` stays
+  one cell, instead of the aligned gaps around the separator
+  splitting it into two, three, or four columns under one
+  header and empty ones beside it, and a tolerance on its
+  own (`± 5 %`) closing a row under a short header comes
+  back whole. Both values must type as numbers, amounts, or
+  percentages, so a tolerance in words is never read as a
+  value, a labelled mean and error pair stays two columns,
+  and the cell stays text in the workbook because it is two
+  values, not one number. See the benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -626,6 +637,38 @@ invent a value the document never stated. These slices
 are synthetic with fictional data; they locate failure
 modes and do not estimate accuracy on real documents.
 
+A plus-minus slice (`benchmarks/plus_minus.py`, 18 synthetic
+documents with plain, decimal, percent, money, currency-code,
+ascii, grouped, and empty-cell values with a tolerance in a
+middle column, a four-column table, plain, percent, decimal,
+and currency-code values and a tolerance on its own in the
+final column, and booktabs rules, plus guards for a plain
+table, a ruled table, an unspaced value, a labelled mean and
+error pair, unlabelled tolerance and plain columns, a
+clipped description column, and a prose page) measured the
+value with a tolerance the checks above still missed. The
+aligned gaps around the separator read as column boundaries,
+so one cell arrived in two, three, or four columns under one
+header and empty ones beside it: mean cell F1 0.6304 and 0
+of 18 tables exact. Split columns are now rejoined when the
+first header is the only labelled one and at least two rows
+join into two typed values and a plus-minus separator, and
+the clipped final column repair accepts the same evidence:
+after the fix, all 18 documents return their tables clean,
+mean cell F1 1.0000, 18 of 18 tables exact, every guard
+unchanged, and re-running the slices above still gives mean
+cell F1 1.0000 on each. Known limits of the fix: a value
+with a unit after the tolerance (`10.5 ± 0.3 kg`) keeps the
+unit in a column of its own, a value in scientific notation
+and a tolerance in words keep the old behaviour, an
+unlabelled tolerance column written with spaces around the
+sign merges into the value column with its text preserved,
+and the cell stays text in the workbook because typing two
+values as one number would invent a value the document
+never stated. These slices are synthetic with fictional
+data; they locate failure modes and do not estimate
+accuracy on real documents.
+
 ## Web service
 
 ```bash
@@ -762,7 +805,7 @@ allowance that is $0.009 of revenue per page.
 
 ```bash
 .venv/bin/python tests/make_test_pdf.py   # (re)generate fixtures
-.venv/bin/python tests/test_e2e.py        # 182 checks: health, convert xlsx/csv/tsv/json,
+.venv/bin/python tests/test_e2e.py        # 211 checks: health, convert xlsx/csv/tsv/json,
                                           # typed XLSX cells + formula guard,
                                           # borderless tables, stacked,
                                           # side-by-side, prose-beside and

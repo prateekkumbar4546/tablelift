@@ -925,26 +925,36 @@ def _merge_currency_columns(rows: list) -> list:
 
 
 # A range is two typed values with a separator between them,
-# "10 - 15 %", "$100 - $200", "Jan 12, 2026 - Jan 20, 2026".
-# It is not itself a typed value, and stays text in the
-# workbook, but extraction needs to recognise one: in the
-# final column the second endpoint runs past the inferred
-# edge the way a spelled-out date does, and in any column the
-# aligned gap around the separator can read as a column
-# boundary, splitting the range into two or three columns
-# under one header and empty ones beside it. An endpoint is
-# a typed value, a full date, or the partial date a range
-# commonly carries on one side ("12 Jan - 20 Jan",
-# "Jan 12 - 20, 2026"). Both endpoints must agree in kind,
-# dates with dates and values with values, so a description
-# with a dash in it ("restocked - March") and a word range
-# ("small - medium") are never read as ranges.
+# "10 - 15 %", "$100 - $200", "Jan 12, 2026 - Jan 20, 2026",
+# and a value with a tolerance is the same shape with a
+# plus-minus separator, "100 ± 5", "10.5 ± 0.3", "10 ± 2 %",
+# or in plain text "100 +/- 5". Neither is itself a typed
+# value, and both stay text in the workbook, but extraction
+# needs to recognise them: in the final column the second
+# value runs past the inferred edge the way a spelled-out
+# date does, and in any column the aligned gap around the
+# separator can read as a column boundary, splitting the
+# cell into two, three, or four columns under one header and
+# empty ones beside it. An endpoint is a typed value, a full
+# date, or the partial date a range commonly carries on one
+# side ("12 Jan - 20 Jan", "Jan 12 - 20, 2026"). Both
+# endpoints must agree in kind, dates with dates and values
+# with values, so a description with a dash in it
+# ("restocked - March") and a word range ("small - medium")
+# are never read as ranges, and a tolerance in words
+# ("about ± five") is never read as a value with a tolerance.
 _MONTH_NAME = (
     r"(?:January|February|March|April|May|June|July|August|"
     r"September|October|November|December|Jan|Feb|Mar|Apr|"
     r"Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)")
 _RANGE_SEPARATOR = re.compile(
     r"\s+(?:-|\u2013|\u2014|to)\s+", re.IGNORECASE)
+# The separator needs a space on both sides, so a tolerance
+# column written tight against its number ("±5" in a column
+# of its own) is never joined to the value beside it.
+_PLUS_MINUS_SEPARATOR = re.compile(r"\s+(?:\u00b1|\+/-|\+-)\s+")
+_SEPARATOR_TOKENS = ("-", "\u2013", "\u2014", "to",
+                     "\u00b1", "+/-", "+-")
 
 
 def _range_endpoint(text: str):
@@ -980,33 +990,59 @@ def _typed_range(text: str) -> bool:
     return False
 
 
-def _merge_range_columns(rows: list) -> list:
-    """Rejoin range columns split by extraction.
+def _typed_plus_minus(text: str) -> bool:
+    """True when text is a typed value with a typed tolerance,
+    or a tolerance on its own ("± 5 %"). Dates never carry a
+    tolerance, so both sides must be values, not dates."""
+    stripped = text.strip()
+    parts = _PLUS_MINUS_SEPARATOR.split(stripped)
+    if len(parts) == 2:
+        return (_range_endpoint(parts[0]) == "value"
+                and _range_endpoint(parts[1]) == "value")
+    match = re.fullmatch(r"(?:\u00b1|\+/-|\+-)\s*(.+)", stripped)
+    return bool(match) and _range_endpoint(match.group(1)) == "value"
+
+
+def _merge_compound_columns(rows: list) -> list:
+    """Rejoin range and plus-minus columns split by extraction.
 
     The split lands under one header with empty headers beside
     it, as a pair ("$100" beside "- $200", "2020 -" beside
-    "2024") or a triple with the separator in a column of its
-    own ("2026-01-12" beside "-" beside "2026-01-20"). The
+    "2024", "10.5 ±" beside "0.3"), a triple with the
+    separator in a column of its own ("2026-01-12" beside "-"
+    beside "2026-01-20", "100" beside "±" beside "5"), or a
+    quadruple when the second value is itself two tokens
+    ("USD 100" beside "±" beside "USD" beside "5"). The
     columns are rejoined only when the first header is the
     only labelled one and at least two data rows join into a
-    range, with every other row empty or a single typed
-    value, so a labelled pair of bound columns and an
-    unlabelled column of negatives keep their shape.
+    range or a value with a tolerance, with every other row
+    empty or a single typed value, so a labelled pair of
+    bound columns, a labelled mean and error pair, and an
+    unlabelled column of negatives or tight tolerances keep
+    their shape.
     """
     rows = [list(row) for row in rows]
     while len(rows) >= 3 and len({len(row) for row in rows}) == 1:
         merged = None
         for column in range(len(rows[0]) - 1):
-            for width in (3, 2):
+            for width in (4, 3, 2):
                 if column + width > len(rows[0]):
                     continue
                 headers = rows[0][column:column + width]
                 if not headers[0] or any(headers[1:]):
                     continue
                 if width == 3 and any(
-                        row[column + 1] not in (
-                            "", "-", "\u2013", "\u2014", "to")
+                        row[column + 1] not in ("",) + _SEPARATOR_TOKENS
                         for row in rows[1:]):
+                    continue
+                if width == 4 and not any(
+                        all(row[column + offset] in
+                            ("",) + _SEPARATOR_TOKENS
+                            for row in rows[1:])
+                        and sum(1 for row in rows[1:]
+                                if row[column + offset]
+                                in _SEPARATOR_TOKENS) >= 2
+                        for offset in (1, 2)):
                     continue
                 complete = 0
                 joined_rows = []
@@ -1017,12 +1053,14 @@ def _merge_range_columns(rows: list) -> list:
                         joined_rows.append("")
                         continue
                     joined = " ".join(cells)
-                    if _typed_range(joined):
+                    if _typed_range(joined) \
+                            or _typed_plus_minus(joined):
                         complete += 1
                         joined_rows.append(joined)
                     elif len(cells) == 1 and (
                             _typed_cell(cells[0])[1] is not None
-                            or _range_endpoint(cells[0]) is not None):
+                            or _range_endpoint(cells[0]) is not None
+                            or _typed_plus_minus(cells[0])):
                         joined_rows.append(cells[0])
                     else:
                         break
@@ -1052,9 +1090,10 @@ def _merge_range_columns(rows: list) -> list:
 # "Rs. 45.00"). A spelled-out date in the final column
 # ("12 Jan 2026" under a short "Date" header), a percentage
 # written with a space ("12.5 %"), a spaced negative
-# ("- 1,234.56"), and a range ("10 - 15 %") fail the same
-# way, because the value is more than one word and the last
-# word sits past the edge. The
+# ("- 1,234.56"), a range ("10 - 15 %"), and a value with a
+# tolerance ("100 ± 5") fail the same way, because the value
+# is more than one word and the last word sits past the
+# edge. The
 # final column is rebuilt from the page words only when the
 # evidence agrees it is a clipped typed column: at least one
 # data line carries a word past the edge, at least two data
@@ -1117,11 +1156,13 @@ def _repair_clipped_typed_column(words: list, candidate, rows: list):
         value, number_format = _typed_cell(joined)
         if number_format is None or not isinstance(
                 value, (int, float, date)):
-            # A range is not a typed value, but two typed
-            # endpoints and a separator are the same evidence
-            # the typed check is looking for: the rebuilt cell
-            # is one value the document wrote, not prose.
-            if not _typed_range(joined):
+            # A range and a value with a tolerance are not
+            # typed values, but two typed values and a
+            # separator are the same evidence the typed check
+            # is looking for: the rebuilt cell is one value
+            # the document wrote, not prose.
+            if not (_typed_range(joined)
+                    or _typed_plus_minus(joined)):
                 return None
             amounts += 1
         elif isinstance(value, date) or len(tail) >= 2 \
@@ -1226,12 +1267,13 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
             if repaired is not None and _looks_like_table(repaired):
                 cleaned = repaired
                 cut_lines = 0
-        # A range split into two or three columns by the gap
-        # around its separator is rejoined after the clipped
-        # repair, which reads the final split column as the
-        # typed endpoint it is; merging first would leave the
-        # repair rebuilding the range from that endpoint alone.
-        cleaned = _merge_range_columns(cleaned)
+        # A range or a value with a tolerance split into two
+        # to four columns by the gap around its separator is
+        # rejoined after the clipped repair, which reads the
+        # final split column as the typed value it is;
+        # merging first would leave the repair rebuilding
+        # the cell from that value alone.
+        cleaned = _merge_compound_columns(cleaned)
         if not (cleaned and _looks_like_table(cleaned)):
             continue
         # A candidate whose boundaries cut words on a majority of its

@@ -1367,6 +1367,136 @@ check("xlsx ranges stay text, two values not one number",
       _range_ws["C2"].value == "10 - 15 %"
       and _range_ws["C2"].data_type == "s")
 
+print("== plus-minus values split by extraction ==")
+_pm = "\u00b1"
+_dec_pm_rows = [
+    ["Item", "Mean", "Qty"],
+    ["Alpha", f"10.5 {_pm} 0.3", "10"],
+    ["Beta", f"20.1 {_pm} 1.2", "3"],
+    ["Gamma", f"15.9 {_pm} 0.1", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_dec_pm_rows, colWidths=[110, 110, 60])]),
+    max_pages=10)
+check("decimal plus-minus split into two columns is rejoined",
+      _pages[0].tables == [_dec_pm_rows], str(_pages[0].tables))
+
+_plain_pm_rows = [
+    ["Item", "Est", "Qty"],
+    ["Alpha", f"100 {_pm} 5", "10"],
+    ["Beta", f"200 {_pm} 8", "3"],
+    ["Gamma", f"150 {_pm} 3", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_plain_pm_rows, colWidths=[110, 110, 60])]),
+    max_pages=10)
+check("plain plus-minus split into three columns is rejoined",
+      _pages[0].tables == [_plain_pm_rows], str(_pages[0].tables))
+
+_pct_pm_rows = [
+    ["Item", "Share", "Qty"],
+    ["Alpha", f"10 {_pm} 2 %", "10"],
+    ["Beta", f"20 {_pm} 3 %", "3"],
+    ["Gamma", f"15 {_pm} 1 %", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_pct_pm_rows, colWidths=[110, 110, 60])]),
+    max_pages=10)
+check("percent plus-minus with the sign at the end is rejoined",
+      _pages[0].tables == [_pct_pm_rows], str(_pages[0].tables))
+
+_code_pm_rows = [
+    ["Item", "Price", "Qty"],
+    ["Alpha", f"USD 100 {_pm} USD 5", "10"],
+    ["Beta", f"USD 200 {_pm} USD 8", "3"],
+    ["Gamma", f"USD 150 {_pm} USD 3", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_code_pm_rows, colWidths=[110, 150, 60])]),
+    max_pages=10)
+check("currency-code plus-minus split into four columns is rejoined",
+      _pages[0].tables == [_code_pm_rows], str(_pages[0].tables))
+
+_ascii_pm_rows = [
+    ["Item", "Est", "Qty"],
+    ["Alpha", "100 +/- 5", "10"],
+    ["Beta", "200 +/- 8", "3"],
+    ["Gamma", "150 +/- 3", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_ascii_pm_rows, colWidths=[110, 110, 60])]),
+    max_pages=10)
+check("ascii plus-minus split into three columns is rejoined",
+      _pages[0].tables == [_ascii_pm_rows], str(_pages[0].tables))
+
+_final_pm_rows = [
+    ["Item", "Qty", "Est"],
+    ["Alpha", "10", f"100 {_pm} 5"],
+    ["Beta", "3", f"200 {_pm} 8"],
+    ["Gamma", "7", f"150 {_pm} 3"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_final_pm_rows, colWidths=[110, 60, 50])]),
+    max_pages=10)
+check("plus-minus values in the final column keep the table",
+      _pages[0].tables == [_final_pm_rows], str(_pages[0].tables))
+
+_prefix_pm_rows = [
+    ["Item", "Qty", "Err"],
+    ["Alpha", "10", f"{_pm} 5 %"],
+    ["Beta", "3", f"{_pm} 3 %"],
+    ["Gamma", "7", f"{_pm} 1 %"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_prefix_pm_rows, colWidths=[110, 60, 40])]),
+    max_pages=10)
+check("a tolerance alone in the final column comes back whole",
+      _pages[0].tables == [_prefix_pm_rows], str(_pages[0].tables))
+
+_empty_pm_rows = [
+    ["Item", "Est", "Qty"],
+    ["Alpha", f"100 {_pm} 5", "10"],
+    ["Beta", "", "3"],
+    ["Gamma", f"150 {_pm} 3", "7"],
+    ["Delta", f"200 {_pm} 8", "2"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_empty_pm_rows, colWidths=[110, 100, 60])]),
+    max_pages=10)
+check("plus-minus values with one empty cell keep the table",
+      _pages[0].tables == [_empty_pm_rows], str(_pages[0].tables))
+
+_mean_error_rows = [
+    ["Item", "Mean", "Error"],
+    ["Alpha", "100", "5"],
+    ["Beta", "200", "8"],
+    ["Gamma", "150", "3"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_mean_error_rows, colWidths=[110, 80, 80])]),
+    max_pages=10)
+check("labelled mean and error columns are not merged",
+      _pages[0].tables == [_mean_error_rows], str(_pages[0].tables))
+
+_tight_tol_rows = [
+    ["Item", "Mean", ""],
+    ["Alpha", "100", f"{_pm}5"],
+    ["Beta", "200", f"{_pm}8"],
+    ["Gamma", "150", f"{_pm}3"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_tight_tol_rows, colWidths=[110, 80, 80])]),
+    max_pages=10)
+check("unlabelled tight tolerance column is not merged",
+      _pages[0].tables == [_tight_tol_rows], str(_pages[0].tables))
+
+_pm_wb = load_workbook(io.BytesIO(_to_xlsx([
+    _PageResult(page_number=1, tables=[_dec_pm_rows])])))
+_pm_ws = _pm_wb["Page 1"]
+check("xlsx plus-minus values stay text, two values not one number",
+      _pm_ws["B2"].value == f"10.5 {_pm} 0.3"
+      and _pm_ws["B2"].data_type == "s")
+
 print("== typed XLSX cells and formula guard ==")
 from datetime import date as _date  # noqa: E402
 
