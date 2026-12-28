@@ -129,11 +129,13 @@ text, one line per row, so nothing is silently dropped.
   accounting negatives such as `($45.00)` and code amounts such as
   `USD 45.00`, `45.00 EUR`, and `Rs. 45.00`, with the code kept in
   the display format), amounts carrying a footnote marker (the
-  marker kept in the display format), percentages, and unambiguous
-  dates become real Excel values with display formats that match the
-  source text. Ambiguous values stay text on purpose: codes with leading
-  zeros, long identifier-like digit strings, and slash dates that could
-  be month-first or day-first. Extracted cells that look like spreadsheet
+  marker kept in the display format), percentages, unambiguous
+  dates, and unambiguous clock times (`9:30 AM`, `14:45`) become
+  real Excel values with display formats that match the source
+  text. Ambiguous values stay text on purpose: codes with leading
+  zeros, long identifier-like digit strings, slash dates that could
+  be month-first or day-first, and a bare time whose half of the
+  day is unstated (`9:30`). Extracted cells that look like spreadsheet
   formulas are written as inert text in XLSX and quoted in CSV and TSV,
   never as
   live formulas.
@@ -244,6 +246,20 @@ text, one line per row, so nothing is silently dropped.
   value, a labelled mean and error pair stays two columns,
   and the cell stays text in the workbook because it is two
   values, not one number. See the benchmark notes below.
+- **Clock times and time ranges:** a time such as `9:30 AM` or
+  `9:30:15 AM` closing a row under a short header keeps its
+  meridiem, instead of the meridiem running past the inferred
+  table edge and being silently dropped, and a window such as
+  `9:30 AM - 11:00 AM` or `09:30 - 11:00` stays one cell instead
+  of splitting into three columns under one header and empty
+  ones beside it, or losing the whole table in the final column.
+  A meridiem aligned in a column of its own rejoins its time,
+  while a meridiem column with its own header and labelled
+  start and end columns stay separate. Unambiguous times become
+  real Excel times, so a start column can be sorted and
+  subtracted; a bare `9:30` stays text because the half of the
+  day is unstated, and a range stays text because it is two
+  values, not one. See the benchmark notes below.
 - **Multi-page tables:** a table that flows onto the next page
   with its header row repeated there is stitched back into one
   table under the first header, instead of arriving as separate
@@ -629,8 +645,8 @@ all 17 documents return their tables clean, mean cell F1
 1.0000, 17 of 17 tables exact, every guard unchanged, and
 re-running the slices above still gives mean cell F1
 1.0000 on each. Known limits of the fix: a range whose
-endpoints are not typed values, such as a time range or a
-word range, and a range split under a labelled second
+endpoints are not typed values, such as a word range, and a
+range split under a labelled second
 header keep the old behaviour, and ranges stay text in the
 workbook because typing two values as one number would
 invent a value the document never stated. These slices
@@ -668,6 +684,43 @@ values as one number would invent a value the document
 never stated. These slices are synthetic with fictional
 data; they locate failure modes and do not estimate
 accuracy on real documents.
+
+A times slice (`benchmarks/times.py`, 17 synthetic
+documents with meridiem, seconds, lowercase, dotted, tight,
+and noon and midnight times in the final column, time ranges
+in a middle column, the final column, 24-hour form, and
+one-meridiem form, one empty range cell, a four-column
+table, en dash and to ranges, labelled start and end
+columns, a meridiem in a column of its own, and booktabs
+rules, plus guards for a plain table, a ruled time table, a
+meridiem column with its own header, ratio, invalid-time,
+and bare-time columns, a clipped description column, and a
+prose page) measured the clock time the checks above still
+missed. The meridiem is a second token, so in the final
+column it ran past the inferred edge and was silently
+dropped, the aligned gaps around a range separator split
+the window into three columns under one header, and a
+24-hour range in the final column lost the whole table:
+mean cell F1 0.5913 and 1 of 17 tables exact, the one exact
+table being the meridiem written tight against its time.
+Clock times are now typed values when the half of the day
+is stated or only the 24-hour clock uses the hour, range
+endpoints accept the clock shape including a meridiem
+stated once, split columns rejoin when the first header is
+the only labelled one, and the clipped final column repair
+accepts the same evidence: after the fix, all 17 documents
+return their tables clean, mean cell F1 1.0000, 17 of 17
+tables exact, every guard unchanged, and re-running the
+slices above still gives mean cell F1 1.0000 on each. Known
+limits of the fix: a bare time with an hour from 1 to 12, a
+time with fractional seconds, `24:00`, and a duration over
+a day keep the old behaviour in the workbook, a range whose
+second endpoint is a bare hour (`9:30 AM - 11`) is not read
+as a range, and a time range stays text in the workbook
+because typing two values as one time would invent a value
+the document never stated. These slices are synthetic with
+fictional data; they locate failure modes and do not
+estimate accuracy on real documents.
 
 ## Web service
 

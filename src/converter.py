@@ -12,6 +12,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from datetime import time as clock_time
 
 import pdfplumber
 from openpyxl import Workbook
@@ -153,12 +154,14 @@ def _clean_table(raw_table) -> list:
 # Extraction yields strings, but a workbook of strings cannot be summed,
 # sorted by amount, or charted: Excel treats "$45.00" and "10" as text.
 # The XLSX writer therefore converts a cell to a real number, currency
-# amount, percentage, or date when the text is unambiguously one of
-# those, and gives it a display format that matches the source text
-# (decimal places, thousands separators, currency symbol). Anything
-# ambiguous stays text on purpose: codes with leading zeros ("00123"),
-# long digit strings that are really identifiers, slash dates that could
-# be month-first or day-first ("09/01/2026"), fractions, and ranges.
+# amount, percentage, date, or time when the text is unambiguously
+# one of those, and gives it a display format that matches the
+# source text (decimal places, thousands separators, currency
+# symbol). Anything ambiguous stays text on purpose: codes with
+# leading zeros ("00123"), long digit strings that are really
+# identifiers, slash dates that could be month-first or day-first
+# ("09/01/2026"), a bare time whose half of the day is unstated
+# ("9:30"), fractions, and ranges.
 # CSV and JSON keep the extracted strings verbatim, apart from the
 # formula guard in to_csv.
 # ---------------------------------------------------------------------------
@@ -262,6 +265,67 @@ def _parse_date(text: str) -> date | None:
     return None
 
 
+# A clock time is written "9:30 AM", "9:30 a.m.", "14:45", or
+# with seconds, "9:30:15 AM". Minutes and seconds are always
+# two digits, which keeps a ratio such as "3:1" or "16:9" and a
+# verse or section number such as "3:16" with one-digit minutes
+# out, and an impossible time ("25:00", "9:60", "13:00 PM")
+# stays text. A bare time with an hour from 1 to 12 also stays
+# text in the workbook: the half of the day is unstated, and
+# typing "9:30" as a morning time would invent it, the same
+# reason slash dates stay text. A meridiem, or an hour only
+# the 24-hour clock uses (0, or 13 to 23), is unambiguous.
+# "24:00" stays text too: it is the end of a day, and a
+# spreadsheet time of day cannot hold it without wrapping to
+# midnight. Range endpoints accept the clock shape more
+# loosely, because joining the two halves of a window back
+# into one cell invents no value; see _range_endpoint.
+_TIME_TOKEN = re.compile(
+    r"(\d{1,2}):(\d{2})(?::(\d{2}))?\s*"
+    r"([AaPp]\.?[Mm]\.?)?")
+
+
+def _clock_parts(text: str):
+    """(hour, minute, second, meridiem) for a clock-shaped
+    token, or None. Meridiem is "AM", "PM", or None."""
+    match = _TIME_TOKEN.fullmatch(text.strip())
+    if not match:
+        return None
+    hour = int(match.group(1))
+    minute = int(match.group(2))
+    second = int(match.group(3)) if match.group(3) else 0
+    meridiem = match.group(4)
+    if minute > 59 or second > 59:
+        return None
+    if meridiem:
+        if not 1 <= hour <= 12:
+            return None
+        meridiem = meridiem[0].upper() + "M"
+    elif hour > 23:
+        return None
+    return hour, minute, second, meridiem, bool(match.group(3)), \
+        len(match.group(1))
+
+
+def _parse_time(text: str):
+    """Unambiguous clock time as (time, display format), or None."""
+    parts = _clock_parts(text)
+    if parts is None:
+        return None
+    hour, minute, second, meridiem, has_seconds, hour_width = parts
+    if meridiem is None and 1 <= hour <= 12:
+        return None  # half of the day unstated: stays text
+    if meridiem == "AM":
+        hour = hour % 12
+    elif meridiem == "PM":
+        hour = hour % 12 + 12
+    display = "hh" if hour_width == 2 else "h"
+    display += ":mm:ss" if has_seconds else ":mm"
+    if meridiem:
+        display += " AM/PM"
+    return clock_time(hour, minute, second), display
+
+
 # A footnote marker kept on its host cell, as superscript
 # characters: "$45.00" with a raised 1 arrives as "$45.00¹".
 _MARKER_SUFFIX = re.compile(
@@ -272,14 +336,14 @@ def _typed_cell(text: str):
     """Convert extracted text to a typed spreadsheet value.
 
     Returns (value, number_format). Text that is not unambiguously a
-    number, currency amount, percentage, or date comes back unchanged
-    with a None format.
+    number, currency amount, percentage, date, or time comes back
+    unchanged with a None format.
     """
     stripped = text.strip()
     if not stripped:
         return text, None
 
-    # A footnote marker on an amount, percentage, or date does
+    # A footnote marker on an amount, percentage, date, or time does
     # not change the value, so the cell still types and the
     # marker rides in the display format, where a reader can
     # still see which note applies. A plain integer with a
@@ -296,6 +360,10 @@ def _typed_cell(text: str):
     parsed_date = _parse_date(stripped)
     if parsed_date is not None:
         return parsed_date, "yyyy-mm-dd"
+
+    parsed_time = _parse_time(stripped)
+    if parsed_time is not None:
+        return parsed_time
 
     # Percentages: "12.5%", "-3 %".
     match = re.fullmatch(rf"([+-]?)\s*({_NUMBER_TOKEN})\s*%", stripped)
@@ -936,10 +1004,15 @@ def _merge_currency_columns(rows: list) -> list:
 # separator can read as a column boundary, splitting the
 # cell into two, three, or four columns under one header and
 # empty ones beside it. An endpoint is a typed value, a full
-# date, or the partial date a range commonly carries on one
-# side ("12 Jan - 20 Jan", "Jan 12 - 20, 2026"). Both
-# endpoints must agree in kind, dates with dates and values
-# with values, so a description with a dash in it
+# date, a clock time, or the partial date a range commonly
+# carries on one side ("12 Jan - 20 Jan", "Jan 12 - 20, 2026").
+# A time window often states the meridiem once, on the second
+# endpoint ("9:30 - 11:00 AM"), or uses the 24-hour clock with
+# a morning hour ("09:30 - 11:00"), so a clock-shaped endpoint
+# counts here even when it would stay text on its own: joining
+# the window back into one cell invents no value. Both
+# endpoints must agree in kind, dates with dates, times with
+# times, and values with values, so a description with a dash in it
 # ("restocked - March") and a word range ("small - medium")
 # are never read as ranges, and a tolerance in words
 # ("about ± five") is never read as a value with a tolerance.
@@ -958,10 +1031,14 @@ _SEPARATOR_TOKENS = ("-", "\u2013", "\u2014", "to",
 
 
 def _range_endpoint(text: str):
-    """Kind of one range endpoint: "date", "value", or None."""
+    """Kind of one range endpoint: "date", "time", "value", or None."""
     value, number_format = _typed_cell(text)
     if number_format is not None:
-        return "date" if isinstance(value, date) else "value"
+        if isinstance(value, date):
+            return "date"
+        return "time" if isinstance(value, clock_time) else "value"
+    if _clock_parts(text) is not None:
+        return "time"
     match = re.fullmatch(
         rf"(?:(\d{{1,2}}) {_MONTH_NAME}|{_MONTH_NAME} (\d{{1,2}}),?)",
         text, re.IGNORECASE)
@@ -992,8 +1069,8 @@ def _typed_range(text: str) -> bool:
 
 def _typed_plus_minus(text: str) -> bool:
     """True when text is a typed value with a typed tolerance,
-    or a tolerance on its own ("± 5 %"). Dates never carry a
-    tolerance, so both sides must be values, not dates."""
+    or a tolerance on its own ("± 5 %"). Dates and times never
+    carry a tolerance here, so both sides must be values."""
     stripped = text.strip()
     parts = _PLUS_MINUS_SEPARATOR.split(stripped)
     if len(parts) == 2:
@@ -1004,20 +1081,23 @@ def _typed_plus_minus(text: str) -> bool:
 
 
 def _merge_compound_columns(rows: list) -> list:
-    """Rejoin range and plus-minus columns split by extraction.
+    """Rejoin compound-value columns split by extraction.
 
     The split lands under one header with empty headers beside
     it, as a pair ("$100" beside "- $200", "2020 -" beside
-    "2024", "10.5 ±" beside "0.3"), a triple with the
-    separator in a column of its own ("2026-01-12" beside "-"
-    beside "2026-01-20", "100" beside "±" beside "5"), or a
-    quadruple when the second value is itself two tokens
+    "2024", "10.5 ±" beside "0.3", "9:30" beside "AM" when a
+    schedule aligns the meridiem in a column of its own), a
+    triple with the separator in a column of its own
+    ("2026-01-12" beside "-" beside "2026-01-20", "100" beside
+    "±" beside "5", "9:30 AM" beside "-" beside "11:00 AM"), or
+    a quadruple when the second value is itself two tokens
     ("USD 100" beside "±" beside "USD" beside "5"). The
     columns are rejoined only when the first header is the
     only labelled one and at least two data rows join into a
-    range or a value with a tolerance, with every other row
-    empty or a single typed value, so a labelled pair of
-    bound columns, a labelled mean and error pair, and an
+    range, a value with a tolerance, or a clock time, with
+    every other row empty or a single typed value, so a
+    labelled pair of bound columns, a labelled mean and error
+    pair, a meridiem column with its own header, and an
     unlabelled column of negatives or tight tolerances keep
     their shape.
     """
@@ -1054,7 +1134,9 @@ def _merge_compound_columns(rows: list) -> list:
                         continue
                     joined = " ".join(cells)
                     if _typed_range(joined) \
-                            or _typed_plus_minus(joined):
+                            or _typed_plus_minus(joined) \
+                            or (len(cells) >= 2 and isinstance(
+                                _typed_cell(joined)[0], clock_time)):
                         complete += 1
                         joined_rows.append(joined)
                     elif len(cells) == 1 and (
@@ -1090,17 +1172,20 @@ def _merge_compound_columns(rows: list) -> list:
 # "Rs. 45.00"). A spelled-out date in the final column
 # ("12 Jan 2026" under a short "Date" header), a percentage
 # written with a space ("12.5 %"), a spaced negative
-# ("- 1,234.56"), a range ("10 - 15 %"), and a value with a
-# tolerance ("100 ± 5") fail the same way, because the value
-# is more than one word and the last word sits past the
-# edge. The
+# ("- 1,234.56"), a range ("10 - 15 %"), a value with a
+# tolerance ("100 ± 5"), and a clock time ("9:30 AM" under a
+# short "At" header, where the meridiem is dropped and the
+# half of the day is lost with it) fail the same way, because
+# the value is more than one word and the last word sits past
+# the edge. The
 # final column is rebuilt from the page words only when the
 # evidence agrees it is a clipped typed column: at least one
 # data line carries a word past the edge, at least two data
 # cells carry a mark of their type (a currency code or
-# symbol, a month name, a percent sign, a footnote marker, or
-# a sign set apart from its number), every rebuilt data cell
-# types as a number, amount, percentage, or date, and the
+# symbol, a month name, a percent sign, a meridiem, a
+# footnote marker, or a sign set apart from its number), every
+# rebuilt data cell types as a number, amount, percentage,
+# date, or time, and the
 # words of each value sit close together, the way one value
 # is set, not across a gutter from a neighbouring column of
 # prose. A clipped description column, a month and year with
@@ -1155,7 +1240,7 @@ def _repair_clipped_typed_column(words: list, candidate, rows: list):
             clipped_lines += 1
         value, number_format = _typed_cell(joined)
         if number_format is None or not isinstance(
-                value, (int, float, date)):
+                value, (int, float, date, clock_time)):
             # A range and a value with a tolerance are not
             # typed values, but two typed values and a
             # separator are the same evidence the typed check
@@ -1165,7 +1250,7 @@ def _repair_clipped_typed_column(words: list, candidate, rows: list):
                     or _typed_plus_minus(joined)):
                 return None
             amounts += 1
-        elif isinstance(value, date) or len(tail) >= 2 \
+        elif isinstance(value, (date, clock_time)) or len(tail) >= 2 \
                 or any(ch.isalpha() or ch in "$€£¥₹%" for ch in joined) \
                 or _MARKER_SUFFIX.match(joined):
             amounts += 1
@@ -1267,8 +1352,8 @@ def _text_strategy_candidates(page, strict: bool = False) -> list:
             if repaired is not None and _looks_like_table(repaired):
                 cleaned = repaired
                 cut_lines = 0
-        # A range or a value with a tolerance split into two
-        # to four columns by the gap around its separator is
+        # A range, a value with a tolerance, or a time split
+        # into two to four columns by the gaps in it is
         # rejoined after the clipped repair, which reads the
         # final split column as the typed value it is;
         # merging first would leave the repair rebuilding
@@ -1854,9 +1939,10 @@ def to_xlsx(pages: list[PageResult]) -> bytes:
     """One sheet per page; tables on a page are stacked with a blank row between.
 
     Data cells that are unambiguously numbers, currency amounts,
-    percentages, or dates are written as typed values with matching
-    display formats, so totals can be summed and amounts sorted in
-    Excel. Headers stay text. See _typed_cell for what stays text.
+    percentages, dates, or times are written as typed values with
+    matching display formats, so totals can be summed and amounts
+    and start times sorted in Excel. Headers stay text. See
+    _typed_cell for what stays text.
     """
     wb = Workbook()
     # openpyxl starts with one default sheet: reuse it for page 1.

@@ -1497,6 +1497,75 @@ check("xlsx plus-minus values stay text, two values not one number",
       _pm_ws["B2"].value == f"10.5 {_pm} 0.3"
       and _pm_ws["B2"].data_type == "s")
 
+print("== clock times and time ranges ==")
+_ampm_final_rows = [
+    ["Item", "Qty", "At"],
+    ["Alpha", "10", "9:30 AM"],
+    ["Beta", "3", "11:45 AM"],
+    ["Gamma", "7", "2:15 PM"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_ampm_final_rows, colWidths=[110, 60, 60])]),
+    max_pages=10)
+check("meridiem in the final column is not dropped",
+      _pages[0].tables == [_ampm_final_rows], str(_pages[0].tables))
+
+_range_middle_rows = [
+    ["Item", "Window", "Qty"],
+    ["Alpha", "9:30 AM - 11:00 AM", "10"],
+    ["Beta", "1:00 PM - 2:30 PM", "3"],
+    ["Gamma", "3:15 PM - 4:45 PM", "7"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_range_middle_rows, colWidths=[90, 160, 50])]),
+    max_pages=10)
+check("time range split into three columns is rejoined",
+      _pages[0].tables == [_range_middle_rows], str(_pages[0].tables))
+
+_range_24h_rows = [
+    ["Item", "Qty", "Window"],
+    ["Alpha", "10", "09:30 - 11:00"],
+    ["Beta", "3", "13:00 - 14:30"],
+    ["Gamma", "7", "15:15 - 16:45"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_range_24h_rows, colWidths=[110, 60, 70])]),
+    max_pages=10)
+check("24-hour range in the final column keeps the table",
+      _pages[0].tables == [_range_24h_rows], str(_pages[0].tables))
+
+_start_end_rows = [
+    ["Item", "Start", "End"],
+    ["Alpha", "9:30 AM", "11:00 AM"],
+    ["Beta", "1:00 PM", "2:30 PM"],
+    ["Gamma", "3:15 PM", "4:45 PM"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_start_end_rows, colWidths=[110, 80, 80])]),
+    max_pages=10)
+check("labelled start and end columns keep whole times apart",
+      _pages[0].tables == [_start_end_rows], str(_pages[0].tables))
+
+_meridiem_labelled_rows = [
+    ["Item", "Start", "AM/PM"],
+    ["Alpha", "9:30", "AM"],
+    ["Beta", "11:45", "AM"],
+    ["Gamma", "2:15", "PM"],
+]
+_pages = extract_pages(_make_pdf([
+    _Table(_meridiem_labelled_rows, colWidths=[110, 70, 60])]),
+    max_pages=10)
+check("meridiem column with its own header is not merged",
+      _pages[0].tables == [_meridiem_labelled_rows],
+      str(_pages[0].tables))
+
+_time_wb = load_workbook(io.BytesIO(_to_xlsx([
+    _PageResult(page_number=1, tables=[_range_middle_rows])])))
+_time_ws = _time_wb["Page 1"]
+check("xlsx time ranges stay text, two values not one time",
+      _time_ws["B2"].value == "9:30 AM - 11:00 AM"
+      and _time_ws["B2"].data_type == "s")
+
 print("== typed XLSX cells and formula guard ==")
 from datetime import date as _date  # noqa: E402
 
@@ -1624,5 +1693,34 @@ check("xlsx amounts with footnote markers type, marker shown",
       and _mws["C2"].number_format == '0.0%"²"')
 check("xlsx plain integers with markers stay text",
       _mws["D2"].value == "7³" and _mws["D3"].value == "10⁶")
+
+from datetime import time as _clock_time  # noqa: E402
+
+_clock_pages = [PageResult(page_number=1, tables=[[
+    ["Item", "Start", "At", "Note"],
+    ["Alpha", "9:30 AM", "14:45", "9:30"],
+    ["Beta", "12:00 PM", "9:30:15 AM", "3:1"],
+    ["Gamma", "12:30 AM", "2:15 p.m.", "25:00"],
+    ["Delta", "9:30 PM¹", "00:30", "13:00 PM"],
+]])]
+_cws2 = load_workbook(io.BytesIO(to_xlsx(_clock_pages)))["Page 1"]
+check("xlsx meridiem and 24-hour times are typed times",
+      _cws2["B2"].value == _clock_time(9, 30)
+      and _cws2["B2"].number_format == "h:mm AM/PM"
+      and _cws2["C2"].value == _clock_time(14, 45)
+      and _cws2["C2"].number_format == "hh:mm"
+      and _cws2["B3"].value == _clock_time(12, 0)
+      and _cws2["B4"].value == _clock_time(0, 30)
+      and _cws2["C4"].value == _clock_time(14, 15)
+      and _cws2["C5"].value == _clock_time(0, 30))
+check("xlsx times with seconds and markers type, marker shown",
+      _cws2["C3"].value == _clock_time(9, 30, 15)
+      and _cws2["C3"].number_format == "h:mm:ss AM/PM"
+      and _cws2["B5"].value == _clock_time(21, 30)
+      and _cws2["B5"].number_format == 'h:mm AM/PM"¹"')
+check("xlsx bare, ratio, and invalid times stay text",
+      _cws2["D2"].value == "9:30" and _cws2["D3"].value == "3:1"
+      and _cws2["D4"].value == "25:00"
+      and _cws2["D5"].value == "13:00 PM")
 
 print(f"\nALL {len(passed)} CHECKS PASSED")
