@@ -1157,3 +1157,8 @@ If you use this software, please cite it:
   url = {https://github.com/prateekkumbar4546/tablelift}
 }
 ```
+
+Benchmark preprint: "Where PDF Table Extraction Fails: A
+Reproducible Tiered Benchmark and a Shipped Borderless Fallback",
+Zenodo, 2026. Preprint, not peer reviewed.
+DOI: [10.5281/zenodo.25845983](https://doi.org/10.5281/zenodo.25845983).

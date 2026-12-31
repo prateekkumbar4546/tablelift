@@ -11,3 +11,13 @@ version: 0.2.0
 repository-code: "https://github.com/prateekkumbar4546/tablelift"
 url: "https://github.com/prateekkumbar4546/tablelift"
 license: MIT
+references:
+  - type: article
+    title: "Where PDF Table Extraction Fails: A Reproducible Tiered Benchmark and a Shipped Borderless Fallback"
+    authors:
+      - family-names: Kumbar
+        given-names: Prateek Kumar
+        orcid: "https://orcid.org/0009-0004-3194-6672"
+    doi: "10.5281/zenodo.25845983"
+    year: 2026
+    notes: "Preprint, not peer reviewed."
